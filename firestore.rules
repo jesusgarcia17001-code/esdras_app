@@ -58,13 +58,14 @@ rules_version = '2';
 //      - rolId: string (required, <= 128 chars)
 //      - rolNombre: string (required, <= 100 chars)
 //      - permisos: list<string> (required, max 50 items) - Lista de permisos asignados
-//      - nivelRol: int (required, values: 1, 2, 3, 4, 5, 99)
+//      - nivelRol: int (required, values: 1, 2, 3, 4, 5, 6, 99)
 //          1: SuperAdmin / Pastor Principal
 //          2: Pastor Asociado
 //          3: Líder Principal / Admin
-//          4: Líder de Línea
-//          5: Líder de Célula
-//          99: Creyente / Alumno
+//          4: Líder de Línea (D12)
+//          5: Líder de Célula (D72)
+//          6: Creyente / Alumno
+//          99: Creyente / Alumno (compatibilidad)
 //      - iglesiaId: string (required, <= 128 chars, immutable)
 //      - fechaIngreso: timestamp (required, immutable)
 //      - miembroId: string (optional, <= 128 chars) - Enlace con ficha de miembro
@@ -301,6 +302,10 @@ rules_version = '2';
 //      - totalConfirmados: int (optional, >= 0)
 //      - totalPagados: int (optional, >= 0)
 //      - recaudacionTotal: number (optional, >= 0.0)
+//      - d12PuedenAgregar: bool (optional)
+//      - d12PuedenQuitar: bool (optional)
+//      - usaMesas: bool (optional)
+//      - mesasPublicadas: bool (optional)
 //
 // 17. /eventos/{eventoId}/inscripciones/{inscripcionId}
 //    Fields:
@@ -318,6 +323,10 @@ rules_version = '2';
 //      - redNombre: string (optional, <= 100 chars)
 //      - liderResponsableId: string (optional, <= 128 chars)
 //      - liderResponsableNombre: string (optional, <= 100 chars)
+//      - d12Id: string (optional, <= 128 chars)
+//      - d12Nombre: string (optional, <= 100 chars)
+//      - mesaId: string (optional, <= 128 chars)
+//      - mesaNumero: int (optional, >= 1)
 //      - estado: string (required, in ['postulado', 'confirmado', 'no_va', 'asistio'])
 //      - estadoPago: string (required, in ['gratuito', 'pendiente', 'abono', 'pagado'])
 //      - montoAbonado: number (optional, >= 0.0)
@@ -326,6 +335,27 @@ rules_version = '2';
 //      - fechaConfirmacion: timestamp (optional)
 //      - fechaCheckIn: timestamp (optional)
 //      - registradoPorUid: string (optional, <= 128 chars)
+//
+// 18. /eventos/{eventoId}/mesas/{mesaId}
+//    Fields:
+//      - id: string (optional, <= 128 chars)
+//      - eventoId: string (required, <= 128 chars, immutable)
+//      - iglesiaId: string (required, <= 128 chars, immutable)
+//      - numero: int (required, >= 1)
+//      - capacidadMaxima: int (required, >= 1)
+//      - encargadoMiembroId: string (optional, <= 128 chars)
+//      - encargadoNombre: string (optional, <= 100 chars)
+//      - fechaCreacion: timestamp (required, immutable)
+//
+// 19. /eventos/{eventoId}/servidores/{miembroId}
+//    Fields:
+//      - miembroId: string (required, <= 128 chars, immutable)
+//      - eventoId: string (required, <= 128 chars, immutable)
+//      - iglesiaId: string (required, <= 128 chars, immutable)
+//      - nombre: string (required, 1..100 chars)
+//      - funcion: string (required, in ['encargado_mesa', 'cocina', 'logistica', 'otros'])
+//      - mesaId: string (optional, <= 128 chars)
+//      - fechaAsignacion: timestamp (required)
 //
 // ============================================================================
 
@@ -437,21 +467,75 @@ service cloud.firestore {
     }
 
     // Permisos y roles para gestión de eventos
+    function getEvento(iglesiaId, eventoId) {
+      return get(/databases/$(database)/documents/iglesias/$(iglesiaId)/eventos/$(eventoId)).data;
+    }
+
     function canEditEvents(iglesiaId) {
       return isLeaderOrAdmin(iglesiaId) || hasPermission(iglesiaId, 'editar_eventos');
     }
 
     function isEventOpen(iglesiaId, eventoId) {
       return exists(/databases/$(database)/documents/iglesias/$(iglesiaId)/eventos/$(eventoId)) &&
-             ('modalidad' in get(/databases/$(database)/documents/iglesias/$(iglesiaId)/eventos/$(eventoId)).data) &&
-             get(/databases/$(database)/documents/iglesias/$(iglesiaId)/eventos/$(eventoId)).data.modalidad == 'abierta';
+             ('modalidad' in getEvento(iglesiaId, eventoId)) &&
+             getEvento(iglesiaId, eventoId).modalidad == 'abierta';
+    }
+
+    function isEventCreator(iglesiaId, eventoId) {
+      return isMemberOfIglesia(iglesiaId) &&
+             exists(/databases/$(database)/documents/iglesias/$(iglesiaId)/eventos/$(eventoId)) &&
+             ('creadoPorId' in getEvento(iglesiaId, eventoId)) &&
+             getEvento(iglesiaId, eventoId).creadoPorId == request.auth.uid;
     }
 
     function isEventEncargado(iglesiaId, eventoId) {
       return isMemberOfIglesia(iglesiaId) &&
              exists(/databases/$(database)/documents/iglesias/$(iglesiaId)/eventos/$(eventoId)) &&
-             ('lideresEncargadosIds' in get(/databases/$(database)/documents/iglesias/$(iglesiaId)/eventos/$(eventoId)).data) &&
-             request.auth.uid in get(/databases/$(database)/documents/iglesias/$(iglesiaId)/eventos/$(eventoId)).data.lideresEncargadosIds;
+             ('lideresEncargadosIds' in getEvento(iglesiaId, eventoId)) &&
+             getEvento(iglesiaId, eventoId).lideresEncargadosIds is list &&
+             request.auth.uid in getEvento(iglesiaId, eventoId).lideresEncargadosIds;
+    }
+
+    function canManageEvent(iglesiaId, eventoId) {
+      return canEditEvents(iglesiaId) ||
+             isEventCreator(iglesiaId, eventoId) ||
+             isEventEncargado(iglesiaId, eventoId);
+    }
+
+    function isD12OfGroup(iglesiaId, grupoId) {
+      return getUserLevel(iglesiaId) == 4 &&
+             getUsuarioMiembroId(iglesiaId) != '' &&
+             grupoId is string && grupoId.size() > 0 &&
+             exists(/databases/$(database)/documents/iglesias/$(iglesiaId)/grupos/$(grupoId)) &&
+             ('lideresLineaIds' in get(/databases/$(database)/documents/iglesias/$(iglesiaId)/grupos/$(grupoId)).data) &&
+             get(/databases/$(database)/documents/iglesias/$(iglesiaId)/grupos/$(grupoId)).data.lideresLineaIds is list &&
+             getUsuarioMiembroId(iglesiaId) in get(/databases/$(database)/documents/iglesias/$(iglesiaId)/grupos/$(grupoId)).data.lideresLineaIds;
+    }
+
+    function isMemberInGroup(iglesiaId, grupoId, personaId) {
+      return personaId == null || personaId == '' ||
+             (personaId is string && grupoId is string && grupoId.size() > 0 &&
+              ((exists(/databases/$(database)/documents/iglesias/$(iglesiaId)/grupos/$(grupoId)) &&
+                ((('miembrosIds' in get(/databases/$(database)/documents/iglesias/$(iglesiaId)/grupos/$(grupoId)).data) &&
+                  get(/databases/$(database)/documents/iglesias/$(iglesiaId)/grupos/$(grupoId)).data.miembrosIds is list &&
+                  personaId in get(/databases/$(database)/documents/iglesias/$(iglesiaId)/grupos/$(grupoId)).data.miembrosIds) ||
+                 (('lideresCedulaIds' in get(/databases/$(database)/documents/iglesias/$(iglesiaId)/grupos/$(grupoId)).data) &&
+                  get(/databases/$(database)/documents/iglesias/$(iglesiaId)/grupos/$(grupoId)).data.lideresCedulaIds is list &&
+                  personaId in get(/databases/$(database)/documents/iglesias/$(iglesiaId)/grupos/$(grupoId)).data.lideresCedulaIds) ||
+                 (('lideresLineaIds' in get(/databases/$(database)/documents/iglesias/$(iglesiaId)/grupos/$(grupoId)).data) &&
+                  get(/databases/$(database)/documents/iglesias/$(iglesiaId)/grupos/$(grupoId)).data.lideresLineaIds is list &&
+                  personaId in get(/databases/$(database)/documents/iglesias/$(iglesiaId)/grupos/$(grupoId)).data.lideresLineaIds))) ||
+               (exists(/databases/$(database)/documents/iglesias/$(iglesiaId)/miembros/$(personaId)) &&
+                ('grupoId' in get(/databases/$(database)/documents/iglesias/$(iglesiaId)/miembros/$(personaId)).data) &&
+                get(/databases/$(database)/documents/iglesias/$(iglesiaId)/miembros/$(personaId)).data.grupoId == grupoId)));
+    }
+
+    function isMesaEncargado(iglesiaId, eventoId, mesaId) {
+      return getUsuarioMiembroId(iglesiaId) != '' &&
+             mesaId is string && mesaId.size() > 0 &&
+             exists(/databases/$(database)/documents/iglesias/$(iglesiaId)/eventos/$(eventoId)/mesas/$(mesaId)) &&
+             ('encargadoMiembroId' in get(/databases/$(database)/documents/iglesias/$(iglesiaId)/eventos/$(eventoId)/mesas/$(mesaId)).data) &&
+             get(/databases/$(database)/documents/iglesias/$(iglesiaId)/eventos/$(eventoId)/mesas/$(mesaId)).data.encargadoMiembroId == getUsuarioMiembroId(iglesiaId);
     }
 
     // ------------------------------------------------------------------------
@@ -511,7 +595,7 @@ service cloud.firestore {
              data.rolId is string && data.rolId.size() <= 128 &&
              data.rolNombre is string && data.rolNombre.size() <= 100 &&
              data.permisos is list && data.permisos.size() <= 50 &&
-             data.nivelRol is int && (data.nivelRol in [1, 2, 3, 4, 5, 99]) &&
+             data.nivelRol is int && (data.nivelRol in [1, 2, 3, 4, 5, 6, 99]) &&
              data.iglesiaId is string && data.iglesiaId.size() <= 128 &&
              data.fechaIngreso is timestamp &&
              (!('miembroId' in data) || data.miembroId == null || (data.miembroId is string && data.miembroId.size() <= 128));
@@ -562,7 +646,7 @@ service cloud.firestore {
              (!('usuarioUid' in data) || data.usuarioUid == null || (data.usuarioUid is string && data.usuarioUid.size() <= 128)) &&
              (!('rolId' in data) || data.rolId == null || (data.rolId is string && data.rolId.size() <= 128)) &&
              (!('rolNombre' in data) || data.rolNombre == null || (data.rolNombre is string && data.rolNombre.size() <= 100)) &&
-             (!('nivelRol' in data) || data.nivelRol == null || (data.nivelRol is int && data.nivelRol in [1, 2, 3, 4, 5, 99])) &&
+             (!('nivelRol' in data) || data.nivelRol == null || (data.nivelRol is int && data.nivelRol in [1, 2, 3, 4, 5, 6, 99])) &&
              (!('estadoIntegracion' in data) || data.estadoIntegracion == null || (data.estadoIntegracion is string && data.estadoIntegracion.size() <= 50)) &&
              (!('ultimoEditorNombre' in data) || data.ultimoEditorNombre == null || (data.ultimoEditorNombre is string && data.ultimoEditorNombre.size() <= 100)) &&
              (!('ultimoEditorId' in data) || data.ultimoEditorId == null || (data.ultimoEditorId is string && data.ultimoEditorId.size() <= 128)) &&
@@ -758,7 +842,7 @@ service cloud.firestore {
     }
 
     function isValidEvento(data) {
-      return data.keys().hasOnly(['id', 'iglesiaId', 'titulo', 'descripcion', 'tipo', 'modalidad', 'estado', 'fechaInicio', 'fechaFin', 'fechaLimiteInscripcion', 'lugar', 'aforoMaximo', 'costo', 'lideresEncargadosIds', 'lideresEncargadosNombres', 'redesObjetivoIds', 'creadoPorId', 'fechaCreacion', 'totalInscritos', 'totalConfirmados', 'totalPagados', 'recaudacionTotal']) &&
+      return data.keys().hasOnly(['id', 'iglesiaId', 'titulo', 'descripcion', 'tipo', 'modalidad', 'estado', 'fechaInicio', 'fechaFin', 'fechaLimiteInscripcion', 'lugar', 'aforoMaximo', 'costo', 'lideresEncargadosIds', 'lideresEncargadosNombres', 'redesObjetivoIds', 'creadoPorId', 'fechaCreacion', 'totalInscritos', 'totalConfirmados', 'totalPagados', 'recaudacionTotal', 'd12PuedenAgregar', 'd12PuedenQuitar', 'usaMesas', 'mesasPublicadas']) &&
              data.keys().hasAll(['iglesiaId', 'titulo', 'tipo', 'modalidad', 'estado', 'fechaInicio', 'fechaCreacion']) &&
              (!('id' in data) || data.id == null || (data.id is string && data.id.size() <= 128)) &&
              data.iglesiaId is string && data.iglesiaId.size() <= 128 &&
@@ -781,11 +865,15 @@ service cloud.firestore {
              (!('totalInscritos' in data) || data.totalInscritos == null || (data.totalInscritos is int && data.totalInscritos >= 0)) &&
              (!('totalConfirmados' in data) || data.totalConfirmados == null || (data.totalConfirmados is int && data.totalConfirmados >= 0)) &&
              (!('totalPagados' in data) || data.totalPagados == null || (data.totalPagados is int && data.totalPagados >= 0)) &&
-             (!('recaudacionTotal' in data) || data.recaudacionTotal == null || (data.recaudacionTotal is number && data.recaudacionTotal >= 0.0));
+             (!('recaudacionTotal' in data) || data.recaudacionTotal == null || (data.recaudacionTotal is number && data.recaudacionTotal >= 0.0)) &&
+             (!('d12PuedenAgregar' in data) || data.d12PuedenAgregar is bool) &&
+             (!('d12PuedenQuitar' in data) || data.d12PuedenQuitar is bool) &&
+             (!('usaMesas' in data) || data.usaMesas is bool) &&
+             (!('mesasPublicadas' in data) || data.mesasPublicadas is bool);
     }
 
     function isValidInscripcionEvento(data) {
-      return data.keys().hasOnly(['id', 'eventoId', 'iglesiaId', 'personaId', 'nombreCompleto', 'cedula', 'telefono', 'esInvitadoExterno', 'grupoId', 'grupoNombre', 'redId', 'redNombre', 'liderResponsableId', 'liderResponsableNombre', 'estado', 'estadoPago', 'montoAbonado', 'notas', 'fechaInscripcion', 'fechaConfirmacion', 'fechaCheckIn', 'registradoPorUid']) &&
+      return data.keys().hasOnly(['id', 'eventoId', 'iglesiaId', 'personaId', 'nombreCompleto', 'cedula', 'telefono', 'esInvitadoExterno', 'grupoId', 'grupoNombre', 'redId', 'redNombre', 'liderResponsableId', 'liderResponsableNombre', 'd12Id', 'd12Nombre', 'mesaId', 'mesaNumero', 'estado', 'estadoPago', 'montoAbonado', 'notas', 'fechaInscripcion', 'fechaConfirmacion', 'fechaCheckIn', 'registradoPorUid']) &&
              data.keys().hasAll(['eventoId', 'iglesiaId', 'nombreCompleto', 'estado', 'estadoPago', 'fechaInscripcion']) &&
              (!('id' in data) || data.id == null || (data.id is string && data.id.size() <= 128)) &&
              data.eventoId is string && data.eventoId.size() <= 128 &&
@@ -801,6 +889,10 @@ service cloud.firestore {
              (!('redNombre' in data) || data.redNombre == null || (data.redNombre is string && data.redNombre.size() <= 100)) &&
              (!('liderResponsableId' in data) || data.liderResponsableId == null || (data.liderResponsableId is string && data.liderResponsableId.size() <= 128)) &&
              (!('liderResponsableNombre' in data) || data.liderResponsableNombre == null || (data.liderResponsableNombre is string && data.liderResponsableNombre.size() <= 100)) &&
+             (!('d12Id' in data) || data.d12Id == null || (data.d12Id is string && data.d12Id.size() <= 128)) &&
+             (!('d12Nombre' in data) || data.d12Nombre == null || (data.d12Nombre is string && data.d12Nombre.size() <= 100)) &&
+             (!('mesaId' in data) || data.mesaId == null || (data.mesaId is string && data.mesaId.size() <= 128)) &&
+             (!('mesaNumero' in data) || data.mesaNumero == null || (data.mesaNumero is int && data.mesaNumero >= 1)) &&
              data.estado is string && data.estado in ['postulado', 'confirmado', 'no_va', 'asistio'] &&
              data.estadoPago is string && data.estadoPago in ['gratuito', 'pendiente', 'abono', 'pagado'] &&
              (!('montoAbonado' in data) || data.montoAbonado == null || (data.montoAbonado is number && data.montoAbonado >= 0.0)) &&
@@ -809,6 +901,31 @@ service cloud.firestore {
              (!('fechaConfirmacion' in data) || data.fechaConfirmacion == null || data.fechaConfirmacion is timestamp) &&
              (!('fechaCheckIn' in data) || data.fechaCheckIn == null || data.fechaCheckIn is timestamp) &&
              (!('registradoPorUid' in data) || data.registradoPorUid == null || (data.registradoPorUid is string && data.registradoPorUid.size() <= 128));
+    }
+
+    function isValidMesaEvento(data) {
+      return data.keys().hasOnly(['id', 'eventoId', 'iglesiaId', 'numero', 'capacidadMaxima', 'encargadoMiembroId', 'encargadoNombre', 'fechaCreacion']) &&
+             data.keys().hasAll(['eventoId', 'iglesiaId', 'numero', 'capacidadMaxima', 'fechaCreacion']) &&
+             (!('id' in data) || data.id == null || (data.id is string && data.id.size() <= 128)) &&
+             data.eventoId is string && data.eventoId.size() <= 128 &&
+             data.iglesiaId is string && data.iglesiaId.size() <= 128 &&
+             data.numero is int && data.numero >= 1 &&
+             data.capacidadMaxima is int && data.capacidadMaxima >= 1 &&
+             (!('encargadoMiembroId' in data) || data.encargadoMiembroId == null || (data.encargadoMiembroId is string && data.encargadoMiembroId.size() <= 128)) &&
+             (!('encargadoNombre' in data) || data.encargadoNombre == null || (data.encargadoNombre is string && data.encargadoNombre.size() <= 100)) &&
+             data.fechaCreacion is timestamp;
+    }
+
+    function isValidServidorEvento(data) {
+      return data.keys().hasOnly(['miembroId', 'eventoId', 'iglesiaId', 'nombre', 'funcion', 'mesaId', 'fechaAsignacion']) &&
+             data.keys().hasAll(['miembroId', 'eventoId', 'iglesiaId', 'nombre', 'funcion', 'fechaAsignacion']) &&
+             data.miembroId is string && data.miembroId.size() > 0 && data.miembroId.size() <= 128 &&
+             data.eventoId is string && data.eventoId.size() <= 128 &&
+             data.iglesiaId is string && data.iglesiaId.size() <= 128 &&
+             data.nombre is string && data.nombre.size() > 0 && data.nombre.size() <= 100 &&
+             data.funcion is string && data.funcion in ['encargado_mesa', 'cocina', 'logistica', 'otros'] &&
+             (!('mesaId' in data) || data.mesaId == null || (data.mesaId is string && data.mesaId.size() <= 128)) &&
+             data.fechaAsignacion is timestamp;
     }
 
     // ------------------------------------------------------------------------
@@ -1186,37 +1303,120 @@ service cloud.firestore {
 
         allow update: if isValidEvento(request.resource.data) &&
                          areImmutableFieldsUnchanged(['iglesiaId', 'fechaCreacion']) &&
-                         (canEditEvents(iglesiaId) ||
-                          isEventEncargado(iglesiaId, eventoId) ||
-                          ((isCellLeaderOrAbove(iglesiaId) || isEventOpen(iglesiaId, eventoId)) &&
+                         (canManageEvent(iglesiaId, eventoId) ||
+                          ((getUserLevel(iglesiaId) == 4 ||
+                            (isMemberOfIglesia(iglesiaId) && isEventOpen(iglesiaId, eventoId))) &&
                            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['totalInscritos', 'totalConfirmados', 'totalPagados', 'recaudacionTotal'])));
 
         allow delete: if canEditEvents(iglesiaId);
 
         // Subcolección /inscripciones: Postulaciones e Inscripciones del Evento
         match /inscripciones/{inscripcionId} {
-          allow read: if isMemberOfIglesia(iglesiaId);
+          allow read: if isMemberOfIglesia(iglesiaId) &&
+                         (canManageEvent(iglesiaId, eventoId) ||
+                          (getUserLevel(iglesiaId) == 4 &&
+                           getUsuarioMiembroId(iglesiaId) != '' &&
+                           (('d12Id' in resource.data && resource.data.d12Id == getUsuarioMiembroId(iglesiaId)) ||
+                            ('registradoPorUid' in resource.data && resource.data.registradoPorUid == request.auth.uid))) ||
+                          ('mesaId' in resource.data &&
+                           resource.data.mesaId != null &&
+                           isMesaEncargado(iglesiaId, eventoId, resource.data.mesaId)) ||
+                          (('registradoPorUid' in resource.data && resource.data.registradoPorUid == request.auth.uid) ||
+                           (getUsuarioMiembroId(iglesiaId) != '' &&
+                            'personaId' in resource.data &&
+                            resource.data.personaId == getUsuarioMiembroId(iglesiaId))));
 
           allow create: if isMemberOfIglesia(iglesiaId) &&
                            isValidInscripcionEvento(request.resource.data) &&
                            request.resource.data.eventoId == eventoId &&
                            request.resource.data.iglesiaId == iglesiaId &&
-                           (isCellLeaderOrAbove(iglesiaId) ||
-                            isEventOpen(iglesiaId, eventoId) ||
-                            canEditEvents(iglesiaId) ||
-                            isEventEncargado(iglesiaId, eventoId));
+                           (canManageEvent(iglesiaId, eventoId) ||
+                            (('grupoId' in request.resource.data) &&
+                             isD12OfGroup(iglesiaId, request.resource.data.grupoId) &&
+                             exists(/databases/$(database)/documents/iglesias/$(iglesiaId)/eventos/$(eventoId)) &&
+                             (!('d12PuedenAgregar' in getEvento(iglesiaId, eventoId)) ||
+                              getEvento(iglesiaId, eventoId).d12PuedenAgregar == true) &&
+                             ('registradoPorUid' in request.resource.data) &&
+                             request.resource.data.registradoPorUid == request.auth.uid &&
+                             ('d12Id' in request.resource.data) &&
+                             request.resource.data.d12Id == getUsuarioMiembroId(iglesiaId) &&
+                             isMemberInGroup(iglesiaId, request.resource.data.grupoId, request.resource.data.get('personaId', ''))) ||
+                            (isEventOpen(iglesiaId, eventoId) &&
+                             ('registradoPorUid' in request.resource.data) &&
+                             request.resource.data.registradoPorUid == request.auth.uid &&
+                             (!('personaId' in request.resource.data) ||
+                              request.resource.data.personaId == null ||
+                              request.resource.data.personaId == '' ||
+                              request.resource.data.personaId == getUsuarioMiembroId(iglesiaId))));
 
           allow update: if isMemberOfIglesia(iglesiaId) &&
                            isValidInscripcionEvento(request.resource.data) &&
                            areImmutableFieldsUnchanged(['eventoId', 'iglesiaId', 'fechaInscripcion']) &&
-                           (isCellLeaderOrAbove(iglesiaId) ||
-                            canEditEvents(iglesiaId) ||
-                            isEventEncargado(iglesiaId, eventoId));
+                           (canManageEvent(iglesiaId, eventoId) ||
+                            (getUserLevel(iglesiaId) == 4 &&
+                             getUsuarioMiembroId(iglesiaId) != '' &&
+                             (('d12Id' in resource.data && resource.data.d12Id == getUsuarioMiembroId(iglesiaId)) ||
+                              ('registradoPorUid' in resource.data && resource.data.registradoPorUid == request.auth.uid))));
 
           allow delete: if isMemberOfIglesia(iglesiaId) &&
-                           (isCellLeaderOrAbove(iglesiaId) ||
-                            canEditEvents(iglesiaId) ||
-                            isEventEncargado(iglesiaId, eventoId));
+                           (canManageEvent(iglesiaId, eventoId) ||
+                            (getUserLevel(iglesiaId) == 4 &&
+                             exists(/databases/$(database)/documents/iglesias/$(iglesiaId)/eventos/$(eventoId)) &&
+                             ('d12PuedenQuitar' in getEvento(iglesiaId, eventoId)) &&
+                             getEvento(iglesiaId, eventoId).d12PuedenQuitar == true &&
+                             getUsuarioMiembroId(iglesiaId) != '' &&
+                             (('d12Id' in resource.data && resource.data.d12Id == getUsuarioMiembroId(iglesiaId)) ||
+                              ('registradoPorUid' in resource.data && resource.data.registradoPorUid == request.auth.uid))) ||
+                            (isEventOpen(iglesiaId, eventoId) &&
+                             ('registradoPorUid' in resource.data) &&
+                             resource.data.registradoPorUid == request.auth.uid));
+        }
+
+        // Subcolección /mesas: Mesas del Evento
+        match /mesas/{mesaId} {
+          allow read: if canManageEvent(iglesiaId, eventoId) ||
+                         isMesaEncargado(iglesiaId, eventoId, mesaId) ||
+                         (isMemberOfIglesia(iglesiaId) &&
+                          exists(/databases/$(database)/documents/iglesias/$(iglesiaId)/eventos/$(eventoId)) &&
+                          ('mesasPublicadas' in getEvento(iglesiaId, eventoId)) &&
+                          getEvento(iglesiaId, eventoId).mesasPublicadas == true);
+
+          allow create: if canManageEvent(iglesiaId, eventoId) &&
+                           isValidMesaEvento(request.resource.data) &&
+                           request.resource.data.eventoId == eventoId &&
+                           request.resource.data.iglesiaId == iglesiaId;
+
+          allow update: if canManageEvent(iglesiaId, eventoId) &&
+                           isValidMesaEvento(request.resource.data) &&
+                           request.resource.data.eventoId == eventoId &&
+                           request.resource.data.iglesiaId == iglesiaId &&
+                           areImmutableFieldsUnchanged(['eventoId', 'iglesiaId', 'fechaCreacion']);
+
+          allow delete: if canManageEvent(iglesiaId, eventoId);
+        }
+
+        // Subcolección /servidores: Servidores asignados al Evento
+        match /servidores/{miembroId} {
+          allow read: if canManageEvent(iglesiaId, eventoId) ||
+                         (isMemberOfIglesia(iglesiaId) &&
+                          (getUserLevel(iglesiaId) == 4 ||
+                           (getUsuarioMiembroId(iglesiaId) != '' &&
+                            miembroId == getUsuarioMiembroId(iglesiaId))));
+
+          allow create: if canManageEvent(iglesiaId, eventoId) &&
+                           isValidServidorEvento(request.resource.data) &&
+                           request.resource.data.eventoId == eventoId &&
+                           request.resource.data.iglesiaId == iglesiaId &&
+                           request.resource.data.miembroId == miembroId;
+
+          allow update: if canManageEvent(iglesiaId, eventoId) &&
+                           isValidServidorEvento(request.resource.data) &&
+                           request.resource.data.eventoId == eventoId &&
+                           request.resource.data.iglesiaId == iglesiaId &&
+                           request.resource.data.miembroId == miembroId &&
+                           areImmutableFieldsUnchanged(['miembroId', 'eventoId', 'iglesiaId']);
+
+          allow delete: if canManageEvent(iglesiaId, eventoId);
         }
       }
     }

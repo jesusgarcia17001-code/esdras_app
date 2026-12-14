@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../models/evento_model.dart';
 import '../../services/firestore_service.dart';
+import '../../services/permisos_eventos.dart';
 import '../../theme/app_theme.dart';
 import 'formulario_evento_screen.dart';
 import 'detalle_evento_screen.dart';
@@ -17,7 +18,7 @@ class _EventosScreenState extends State<EventosScreen> {
   final _service = FirestoreService();
   String _filtroTipo = 'todos'; // todos, encuentro, abiertos, finalizados
   String _busqueda = '';
-  Map<String, dynamic>? _perfilUsuario;
+  PermisosEventos _permisos = const PermisosEventos.vacio();
 
   @override
   void initState() {
@@ -26,15 +27,11 @@ class _EventosScreenState extends State<EventosScreen> {
   }
 
   Future<void> _cargarPerfil() async {
-    final u = await _service.getUsuarioActual();
-    if (mounted) setState(() => _perfilUsuario = u);
+    final permisos = await PermisosEventos.cargar();
+    if (mounted) setState(() => _permisos = permisos);
   }
 
-  bool get _puedeCrearEvento {
-    final nivel = _perfilUsuario?['nivelRol'] as int? ?? 99;
-    final permisos = List<String>.from(_perfilUsuario?['permisos'] ?? []);
-    return nivel <= 3 || permisos.contains('editar_eventos') || permisos.contains('control_total');
-  }
+  bool get _puedeCrearEvento => _permisos.puedeCrearEvento();
 
   String _formatearFecha(DateTime fecha) {
     try {

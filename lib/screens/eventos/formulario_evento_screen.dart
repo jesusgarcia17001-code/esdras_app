@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../models/evento_model.dart';
 import '../../models/red_model.dart';
 import '../../services/firestore_service.dart';
+import '../../services/permisos_eventos.dart';
 import '../../theme/app_theme.dart';
 import 'package:intl/intl.dart';
 
@@ -97,10 +98,25 @@ class _FormularioEventoScreenState extends State<FormularioEventoScreen> {
     setState(() => _guardando = true);
 
     try {
+      final permisos = await PermisosEventos.cargar();
+      final permitido = widget.eventoExistente == null
+          ? permisos.puedeCrearEvento()
+          : permisos.puedeEditarEvento(widget.eventoExistente!);
+      if (!permitido) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('No tienes permisos para administrar este evento'),
+              backgroundColor: AppColors.error,
+            ),
+          );
+        }
+        return;
+      }
+
       final aforo = int.tryParse(_aforoController.text.trim());
       final costo = double.tryParse(_costoController.text.trim()) ?? 0.0;
-      final usuarioActual = await _service.getUsuarioActual();
-      final creadorId = usuarioActual?['uid'] ?? '';
+      final creadorId = permisos.uidActual;
 
       final evento = Evento(
         id: widget.eventoExistente?.id,

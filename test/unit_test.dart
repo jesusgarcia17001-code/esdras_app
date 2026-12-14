@@ -8,6 +8,8 @@ import 'package:esdras/models/rol_model.dart';
 import 'package:esdras/models/asistencia_model.dart';
 import 'package:esdras/models/academia_model.dart';
 import 'package:esdras/models/evento_model.dart';
+import 'package:esdras/services/firestore_service.dart';
+import 'package:esdras/services/permisos_eventos.dart';
 
 void main() {
   group('Sprint B - Lógica de Próximos Cumpleaños (Miembro)', () {
@@ -968,6 +970,272 @@ void main() {
       expect(grupoFanny.totalNoVa, equals(1)); // f5 noVa
       expect(grupoFanny.totalPagados, equals(2)); // f1, f2
       expect(grupoFanny.totalRecaudado, equals(50.0)); // 20 + 20 + 10
+    });
+  });
+
+  group('Fase 1 - PermisosEventos centralizados por rol', () {
+    UsuarioIglesia crearUsuario({
+      required String uid,
+      required int nivel,
+      List<String> permisos = const [],
+      String? miembroId,
+    }) {
+      return UsuarioIglesia(
+        uid: uid,
+        nombreCompleto: 'Usuario $uid',
+        email: '$uid@iglesia.test',
+        rolId: 'rol-$nivel',
+        rolNombre: 'Nivel $nivel',
+        permisos: permisos,
+        nivelRol: nivel,
+        iglesiaId: 'ig-1',
+        fechaIngreso: DateTime(2026, 1, 1),
+        miembroId: miembroId,
+      );
+    }
+
+    final eventoBase = Evento(
+      id: 'ev-1',
+      iglesiaId: 'ig-1',
+      titulo: 'Encuentro General',
+      tipo: TipoEvento.encuentro,
+      modalidad: ModalidadAdmision.postulacionCelular,
+      estado: EstadoEvento.publicado,
+      fechaInicio: DateTime(2026, 12, 20),
+      creadoPorId: 'uid-admin',
+      fechaCreacion: DateTime(2026, 12, 1),
+    );
+
+    final inscripcionOtro = InscripcionEvento(
+      id: 'ins-1',
+      eventoId: 'ev-1',
+      iglesiaId: 'ig-1',
+      personaId: 'm-1',
+      nombreCompleto: 'Discípulo 1',
+      liderResponsableId: 'm-d12-otro',
+      registradoPorUid: 'uid-d12-otro',
+      fechaInscripcion: DateTime(2026, 12, 2),
+    );
+
+    test('SuperAdmin (1), Pastoral (2) y Líder Principal (3) administran eventos', () {
+      for (final nivel in [1, 2, 3]) {
+        final p = PermisosEventos(crearUsuario(uid: 'u-$nivel', nivel: nivel));
+        expect(p.puedeCrearEvento(), isTrue);
+        expect(p.puedeEditarEvento(eventoBase), isTrue);
+        expect(p.puedePublicarEvento(eventoBase), isTrue);
+        expect(p.puedeAgregarAsistente(eventoBase), isTrue);
+        expect(p.puedeQuitarAsistente(eventoBase, inscripcionOtro), isTrue);
+        expect(p.puedeArmarMesas(eventoBase), isTrue);
+        expect(p.puedeAdministrarServidores(eventoBase), isTrue);
+        expect(p.puedeVerTableroPastoral(eventoBase), isTrue);
+        expect(p.puedeVerMesa(eventoBase, {'encargadoMiembroId': 'otro'}), isTrue);
+      }
+    });
+
+    test('D12 (nivel 4) solo tiene acciones de su ámbito y no administrativas', () {
+      final p = PermisosEventos(
+        crearUsuario(uid: 'uid-d12', nivel: 4, miembroId: 'm-d12'),
+      );
+      expect(p.puedeCrearEvento(), isFalse);
+      expect(p.puedeEditarEvento(eventoBase), isFalse);
+      expect(p.puedePublicarEvento(eventoBase), isFalse);
+      expect(p.puedeArmarMesas(eventoBase), isFalse);
+      expect(p.puedeAdministrarServidores(eventoBase), isFalse);
+      expect(p.puedeAgregarAsistente(eventoBase), isTrue);
+      expect(p.puedeVerTableroPastoral(eventoBase), isTrue);
+      expect(p.puedeQuitarAsistente(eventoBase, inscripcionOtro), isFalse);
+
+      final inscripcionPropia = inscripcionOtro.copyWith(registradoPorUid: 'uid-d12');
+      expect(p.puedeQuitarAsistente(eventoBase, inscripcionPropia), isTrue);
+    });
+
+    test('D72 (nivel 5) y Creyente (nivel 6) no reciben permisos administrativos', () {
+      final d72 = PermisosEventos(crearUsuario(uid: 'uid-d72', nivel: 5));
+      expect(d72.puedeCrearEvento(), isFalse);
+      expect(d72.puedeEditarEvento(eventoBase), isFalse);
+      expect(d72.puedeArmarMesas(eventoBase), isFalse);
+      expect(d72.puedeAdministrarServidores(eventoBase), isFalse);
+      expect(d72.puedeVerTableroPastoral(eventoBase), isFalse);
+      expect(d72.puedeQuitarAsistente(eventoBase, inscripcionOtro), isFalse);
+
+      final creyente = PermisosEventos(crearUsuario(uid: 'uid-crey', nivel: 6));
+      expect(creyente.puedeCrearEvento(), isFalse);
+      expect(creyente.puedeEditarEvento(eventoBase), isFalse);
+      expect(creyente.puedeAgregarAsistente(eventoBase), isFalse);
+      expect(creyente.puedeArmarMesas(eventoBase), isFalse);
+      expect(creyente.puedeAdministrarServidores(eventoBase), isFalse);
+      expect(creyente.puedeVerTableroPastoral(eventoBase), isFalse);
+
+      final eventoAbierto = eventoBase.copyWith(modalidad: ModalidadAdmision.abierta);
+      expect(creyente.puedeAgregarAsistente(eventoAbierto), isTrue);
+    });
+
+    test('Encargado de mesa puede ver únicamente su mesa asignada', () {
+      final encargado = PermisosEventos(
+        crearUsuario(uid: 'uid-enc', nivel: 6, miembroId: 'm-enc'),
+      );
+      expect(encargado.puedeVerMesa(eventoBase, {'encargadoMiembroId': 'm-enc'}), isTrue);
+      expect(encargado.puedeVerMesa(eventoBase, {'encargadoMiembroId': 'm-otro'}), isFalse);
+    });
+  });
+
+  group('Fase 2 - Modelo de Datos, Compatibilidad, Mesas y Servidores', () {
+    test('Evento conserva defaults compatibles con documentos antiguos de Firestore', () {
+      final legacyMap = <String, dynamic>{
+        'iglesiaId': 'ig-1',
+        'titulo': 'Encuentro Antiguo 2025',
+        'tipo': TipoEvento.encuentro,
+        'modalidad': ModalidadAdmision.postulacionCelular,
+        'estado': EstadoEvento.finalizado,
+        'fechaInicio': DateTime(2025, 11, 10),
+        'fechaCreacion': DateTime(2025, 10, 1),
+      };
+
+      final ev = Evento.fromMap('ev-legacy', legacyMap);
+      expect(ev.d12PuedenAgregar, isTrue);
+      expect(ev.d12PuedenQuitar, isFalse);
+      expect(ev.usaMesas, isFalse);
+      expect(ev.mesasPublicadas, isFalse);
+
+      final actualizado = ev.copyWith(
+        d12PuedenAgregar: false,
+        d12PuedenQuitar: true,
+        usaMesas: true,
+        mesasPublicadas: true,
+      );
+      final mapNuevo = actualizado.toMap();
+      expect(mapNuevo['d12PuedenAgregar'], isFalse);
+      expect(mapNuevo['d12PuedenQuitar'], isTrue);
+      expect(mapNuevo['usaMesas'], isTrue);
+      expect(mapNuevo['mesasPublicadas'], isTrue);
+    });
+
+    test('InscripcionEvento serializa D12 y mesa y soporta documentos antiguos', () {
+      final legacyInsMap = <String, dynamic>{
+        'eventoId': 'ev-1',
+        'iglesiaId': 'ig-1',
+        'personaId': 'm-1',
+        'nombreCompleto': 'Pedro Legacy',
+        'estado': EstadoInscripcion.confirmado,
+        'estadoPago': EstadoPago.gratuito,
+        'fechaInscripcion': DateTime(2025, 11, 1),
+      };
+
+      final legacyIns = InscripcionEvento.fromMap('auto-id-1', legacyInsMap);
+      expect(legacyIns.d12Id, isNull);
+      expect(legacyIns.d12Nombre, isNull);
+      expect(legacyIns.mesaId, isNull);
+      expect(legacyIns.mesaNumero, isNull);
+
+      final nuevaIns = legacyIns.copyWith(
+        d12Id: 'm-d12-1',
+        d12Nombre: 'Líder D12',
+        mesaId: 'mesa-3',
+        mesaNumero: 3,
+      );
+      final map = nuevaIns.toMap();
+      expect(map['d12Id'], equals('m-d12-1'));
+      expect(map['d12Nombre'], equals('Líder D12'));
+      expect(map['mesaId'], equals('mesa-3'));
+      expect(map['mesaNumero'], equals(3));
+
+      final rehidratada = InscripcionEvento.fromMap('miembro_m-1', map);
+      expect(rehidratada.d12Id, equals('m-d12-1'));
+      expect(rehidratada.mesaNumero, equals(3));
+    });
+
+    test('ID determinista de inscripción para evitar duplicados por personaId', () {
+      expect(
+        FirestoreService.idInscripcionDeterminista('sinai-0042'),
+        equals('miembro_sinai-0042'),
+      );
+    });
+
+    test('MesaEvento y ServidorEvento serializan correctamente toMap / fromMap', () {
+      final ahora = DateTime(2026, 12, 14, 10, 0);
+      final mesa = MesaEvento(
+        id: 'mesa-1',
+        eventoId: 'ev-1',
+        iglesiaId: 'ig-1',
+        numero: 5,
+        capacidadMaxima: 10,
+        encargadoMiembroId: 'm-enc-5',
+        encargadoNombre: 'Carlos Ruiz',
+        fechaCreacion: ahora,
+      );
+
+      final mesaRe = MesaEvento.fromMap('mesa-1', mesa.toMap());
+      expect(mesaRe.numero, equals(5));
+      expect(mesaRe.capacidadMaxima, equals(10));
+      expect(mesaRe.encargadoMiembroId, equals('m-enc-5'));
+      expect(mesaRe.encargadoNombre, equals('Carlos Ruiz'));
+
+      final servidor = ServidorEvento(
+        miembroId: 'm-serv-1',
+        eventoId: 'ev-1',
+        iglesiaId: 'ig-1',
+        nombre: 'Marta López',
+        funcion: FuncionServidor.encargadoMesa,
+        mesaId: 'mesa-1',
+        fechaAsignacion: ahora,
+      );
+
+      final servRe = ServidorEvento.fromMap('m-serv-1', servidor.toMap());
+      expect(servRe.miembroId, equals('m-serv-1'));
+      expect(servRe.funcion, equals(FuncionServidor.encargadoMesa));
+      expect(servRe.mesaId, equals('mesa-1'));
+      expect(FuncionServidor.nombre(servRe.funcion), equals('Encargado de mesa'));
+    });
+
+    test('PermisosEventos respeta d12PuedenAgregar, d12PuedenQuitar y mesasPublicadas', () {
+      final d12User = UsuarioIglesia(
+        uid: 'uid-d12',
+        nombreCompleto: 'D12 Test',
+        email: 'd12@test.com',
+        rolId: 'rol-4',
+        rolNombre: 'Líder de línea',
+        permisos: const [],
+        nivelRol: 4,
+        iglesiaId: 'ig-1',
+        fechaIngreso: DateTime(2026, 1, 1),
+        miembroId: 'm-d12',
+      );
+      final p = PermisosEventos(d12User);
+
+      final evCerrado = Evento(
+        id: 'ev-2',
+        iglesiaId: 'ig-1',
+        titulo: 'Evento Restringido',
+        tipo: TipoEvento.encuentro,
+        fechaInicio: DateTime(2026, 12, 20),
+        fechaCreacion: DateTime(2026, 12, 1),
+        d12PuedenAgregar: false,
+        d12PuedenQuitar: false,
+        mesasPublicadas: false,
+      );
+      final insPropia = InscripcionEvento(
+        id: 'miembro_m-1',
+        eventoId: 'ev-2',
+        iglesiaId: 'ig-1',
+        personaId: 'm-1',
+        nombreCompleto: 'Discípulo',
+        d12Id: 'm-d12',
+        registradoPorUid: 'uid-d12',
+        fechaInscripcion: DateTime(2026, 12, 2),
+      );
+
+      expect(p.puedeAgregarAsistente(evCerrado), isFalse);
+      expect(p.puedeQuitarAsistente(evCerrado, insPropia), isFalse);
+      expect(p.puedeVerMesa(evCerrado), isFalse);
+
+      final evAbiertoD12 = evCerrado.copyWith(
+        d12PuedenAgregar: true,
+        d12PuedenQuitar: true,
+        mesasPublicadas: true,
+      );
+      expect(p.puedeAgregarAsistente(evAbiertoD12), isTrue);
+      expect(p.puedeQuitarAsistente(evAbiertoD12, insPropia), isTrue);
+      expect(p.puedeVerMesa(evAbiertoD12), isTrue);
     });
   });
 }

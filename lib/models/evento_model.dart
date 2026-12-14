@@ -185,6 +185,10 @@ class Evento {
   final int totalConfirmados;
   final int totalPagados;
   final double recaudacionTotal;
+  final bool d12PuedenAgregar;
+  final bool d12PuedenQuitar;
+  final bool usaMesas;
+  final bool mesasPublicadas;
 
   Evento({
     this.id,
@@ -209,6 +213,10 @@ class Evento {
     this.totalConfirmados = 0,
     this.totalPagados = 0,
     this.recaudacionTotal = 0.0,
+    this.d12PuedenAgregar = true,
+    this.d12PuedenQuitar = false,
+    this.usaMesas = false,
+    this.mesasPublicadas = false,
   });
 
   bool get esGratuito => costo <= 0;
@@ -239,6 +247,10 @@ class Evento {
     'totalConfirmados': totalConfirmados,
     'totalPagados': totalPagados,
     'recaudacionTotal': recaudacionTotal,
+    'd12PuedenAgregar': d12PuedenAgregar,
+    'd12PuedenQuitar': d12PuedenQuitar,
+    'usaMesas': usaMesas,
+    'mesasPublicadas': mesasPublicadas,
   };
 
   factory Evento.fromMap(String id, Map<String, dynamic> m) {
@@ -275,6 +287,10 @@ class Evento {
       totalConfirmados: (m['totalConfirmados'] as num?)?.toInt() ?? 0,
       totalPagados: (m['totalPagados'] as num?)?.toInt() ?? 0,
       recaudacionTotal: (m['recaudacionTotal'] as num?)?.toDouble() ?? 0.0,
+      d12PuedenAgregar: m['d12PuedenAgregar'] as bool? ?? true,
+      d12PuedenQuitar: m['d12PuedenQuitar'] as bool? ?? false,
+      usaMesas: m['usaMesas'] as bool? ?? false,
+      mesasPublicadas: m['mesasPublicadas'] as bool? ?? false,
     );
   }
 
@@ -301,6 +317,10 @@ class Evento {
     int? totalConfirmados,
     int? totalPagados,
     double? recaudacionTotal,
+    bool? d12PuedenAgregar,
+    bool? d12PuedenQuitar,
+    bool? usaMesas,
+    bool? mesasPublicadas,
   }) {
     return Evento(
       id: id ?? this.id,
@@ -327,6 +347,10 @@ class Evento {
       totalConfirmados: totalConfirmados ?? this.totalConfirmados,
       totalPagados: totalPagados ?? this.totalPagados,
       recaudacionTotal: recaudacionTotal ?? this.recaudacionTotal,
+      d12PuedenAgregar: d12PuedenAgregar ?? this.d12PuedenAgregar,
+      d12PuedenQuitar: d12PuedenQuitar ?? this.d12PuedenQuitar,
+      usaMesas: usaMesas ?? this.usaMesas,
+      mesasPublicadas: mesasPublicadas ?? this.mesasPublicadas,
     );
   }
 }
@@ -346,6 +370,10 @@ class InscripcionEvento {
   final String? redNombre;
   final String? liderResponsableId; // Líder que lo postula (ej. Fanny)
   final String? liderResponsableNombre;
+  final String? d12Id; // D12 responsable histórico de esta inscripción
+  final String? d12Nombre;
+  final String? mesaId;
+  final int? mesaNumero;
   final String estado; // EstadoInscripcion
   final String estadoPago; // EstadoPago
   final double montoAbonado;
@@ -370,6 +398,10 @@ class InscripcionEvento {
     this.redNombre,
     this.liderResponsableId,
     this.liderResponsableNombre,
+    this.d12Id,
+    this.d12Nombre,
+    this.mesaId,
+    this.mesaNumero,
     this.estado = EstadoInscripcion.postulado,
     this.estadoPago = EstadoPago.pendiente,
     this.montoAbonado = 0.0,
@@ -398,6 +430,10 @@ class InscripcionEvento {
     'redNombre': redNombre,
     'liderResponsableId': liderResponsableId,
     'liderResponsableNombre': liderResponsableNombre,
+    'd12Id': d12Id,
+    'd12Nombre': d12Nombre,
+    'mesaId': mesaId,
+    'mesaNumero': mesaNumero,
     'estado': estado,
     'estadoPago': estadoPago,
     'montoAbonado': montoAbonado,
@@ -431,6 +467,10 @@ class InscripcionEvento {
       redNombre: m['redNombre'],
       liderResponsableId: m['liderResponsableId'],
       liderResponsableNombre: m['liderResponsableNombre'],
+      d12Id: m['d12Id'],
+      d12Nombre: m['d12Nombre'],
+      mesaId: m['mesaId'],
+      mesaNumero: (m['mesaNumero'] as num?)?.toInt(),
       estado: m['estado'] ?? EstadoInscripcion.postulado,
       estadoPago: m['estadoPago'] ?? EstadoPago.pendiente,
       montoAbonado: (m['montoAbonado'] as num?)?.toDouble() ?? 0.0,
@@ -460,6 +500,10 @@ class InscripcionEvento {
     String? redNombre,
     String? liderResponsableId,
     String? liderResponsableNombre,
+    String? d12Id,
+    String? d12Nombre,
+    String? mesaId,
+    int? mesaNumero,
     String? estado,
     String? estadoPago,
     double? montoAbonado,
@@ -485,6 +529,10 @@ class InscripcionEvento {
       liderResponsableId: liderResponsableId ?? this.liderResponsableId,
       liderResponsableNombre:
           liderResponsableNombre ?? this.liderResponsableNombre,
+      d12Id: d12Id ?? this.d12Id,
+      d12Nombre: d12Nombre ?? this.d12Nombre,
+      mesaId: mesaId ?? this.mesaId,
+      mesaNumero: mesaNumero ?? this.mesaNumero,
       estado: estado ?? this.estado,
       estadoPago: estadoPago ?? this.estadoPago,
       montoAbonado: montoAbonado ?? this.montoAbonado,
@@ -556,5 +604,161 @@ class ResumenConsolidadoCelula {
     // Ordenar de mayor a menor confirmados
     resultado.sort((a, b) => b.totalConfirmados.compareTo(a.totalConfirmados));
     return resultado;
+  }
+}
+
+/// Mesa organizada dentro de un evento (`eventos/{eventoId}/mesas/{mesaId}`)
+class MesaEvento {
+  final String? id;
+  final String eventoId;
+  final String iglesiaId;
+  final int numero;
+  final int capacidadMaxima;
+  final String? encargadoMiembroId;
+  final String? encargadoNombre;
+  final DateTime fechaCreacion;
+
+  MesaEvento({
+    this.id,
+    required this.eventoId,
+    required this.iglesiaId,
+    required this.numero,
+    required this.capacidadMaxima,
+    this.encargadoMiembroId,
+    this.encargadoNombre,
+    required this.fechaCreacion,
+  });
+
+  Map<String, dynamic> toMap() => {
+    'eventoId': eventoId,
+    'iglesiaId': iglesiaId,
+    'numero': numero,
+    'capacidadMaxima': capacidadMaxima,
+    'encargadoMiembroId': encargadoMiembroId,
+    'encargadoNombre': encargadoNombre,
+    'fechaCreacion': fechaCreacion,
+  };
+
+  factory MesaEvento.fromMap(String id, Map<String, dynamic> m) {
+    DateTime parseDate(dynamic val) {
+      if (val is Timestamp) return val.toDate();
+      if (val is DateTime) return val;
+      if (val is String) return DateTime.tryParse(val) ?? DateTime.now();
+      return DateTime.now();
+    }
+
+    return MesaEvento(
+      id: id,
+      eventoId: m['eventoId'] ?? '',
+      iglesiaId: m['iglesiaId'] ?? '',
+      numero: (m['numero'] as num?)?.toInt() ?? 1,
+      capacidadMaxima: (m['capacidadMaxima'] as num?)?.toInt() ?? 8,
+      encargadoMiembroId: m['encargadoMiembroId'],
+      encargadoNombre: m['encargadoNombre'],
+      fechaCreacion: parseDate(m['fechaCreacion']),
+    );
+  }
+
+  MesaEvento copyWith({
+    String? id,
+    String? eventoId,
+    String? iglesiaId,
+    int? numero,
+    int? capacidadMaxima,
+    String? encargadoMiembroId,
+    String? encargadoNombre,
+    DateTime? fechaCreacion,
+  }) {
+    return MesaEvento(
+      id: id ?? this.id,
+      eventoId: eventoId ?? this.eventoId,
+      iglesiaId: iglesiaId ?? this.iglesiaId,
+      numero: numero ?? this.numero,
+      capacidadMaxima: capacidadMaxima ?? this.capacidadMaxima,
+      encargadoMiembroId: encargadoMiembroId ?? this.encargadoMiembroId,
+      encargadoNombre: encargadoNombre ?? this.encargadoNombre,
+      fechaCreacion: fechaCreacion ?? this.fechaCreacion,
+    );
+  }
+}
+
+class FuncionServidor {
+  static const String encargadoMesa = 'encargado_mesa';
+  static const String cocina = 'cocina';
+  static const String logistica = 'logistica';
+  static const String otros = 'otros';
+
+  static const List<String> todos = [
+    encargadoMesa,
+    cocina,
+    logistica,
+    otros,
+  ];
+
+  static String nombre(String funcion) {
+    switch (funcion) {
+      case encargadoMesa:
+        return 'Encargado de mesa';
+      case cocina:
+        return 'Cocina';
+      case logistica:
+        return 'Logística';
+      case otros:
+      default:
+        return 'Otros';
+    }
+  }
+}
+
+/// Servidor asignado a un evento (`eventos/{eventoId}/servidores/{miembroId}`).
+/// Un servidor no ocupa silla ni cuenta en el total de asistentes.
+class ServidorEvento {
+  final String miembroId;
+  final String eventoId;
+  final String iglesiaId;
+  final String nombre;
+  final String funcion; // FuncionServidor
+  final String? mesaId;
+  final DateTime fechaAsignacion;
+
+  ServidorEvento({
+    required this.miembroId,
+    required this.eventoId,
+    required this.iglesiaId,
+    required this.nombre,
+    required this.funcion,
+    this.mesaId,
+    required this.fechaAsignacion,
+  });
+
+  Map<String, dynamic> toMap() => {
+    'miembroId': miembroId,
+    'eventoId': eventoId,
+    'iglesiaId': iglesiaId,
+    'nombre': nombre,
+    'funcion': funcion,
+    'mesaId': mesaId,
+    'fechaAsignacion': fechaAsignacion,
+  };
+
+  factory ServidorEvento.fromMap(String id, Map<String, dynamic> m) {
+    DateTime parseDate(dynamic val) {
+      if (val is Timestamp) return val.toDate();
+      if (val is DateTime) return val;
+      if (val is String) return DateTime.tryParse(val) ?? DateTime.now();
+      return DateTime.now();
+    }
+
+    return ServidorEvento(
+      miembroId: (m['miembroId'] as String?)?.isNotEmpty == true
+          ? m['miembroId'] as String
+          : id,
+      eventoId: m['eventoId'] ?? '',
+      iglesiaId: m['iglesiaId'] ?? '',
+      nombre: m['nombre'] ?? '',
+      funcion: m['funcion'] ?? FuncionServidor.otros,
+      mesaId: m['mesaId'],
+      fechaAsignacion: parseDate(m['fechaAsignacion']),
+    );
   }
 }

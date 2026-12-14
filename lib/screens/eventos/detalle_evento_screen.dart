@@ -3,6 +3,7 @@ import '../../models/evento_model.dart';
 import '../../models/grupo_model.dart';
 import '../../models/miembro_model.dart';
 import '../../services/firestore_service.dart';
+import '../../services/permisos_eventos.dart';
 import '../../theme/app_theme.dart';
 import 'formulario_evento_screen.dart';
 import 'package:intl/intl.dart';
@@ -30,7 +31,7 @@ class _DetalleEventoScreenState extends State<DetalleEventoScreen>
   String? _grupoFiltroId;
   String _busquedaPastoral = '';
   String _busquedaCheckIn = '';
-  Map<String, dynamic>? _perfilUsuario;
+  PermisosEventos _permisos = const PermisosEventos.vacio();
 
   @override
   void initState() {
@@ -42,10 +43,10 @@ class _DetalleEventoScreenState extends State<DetalleEventoScreen>
   }
 
   Future<void> _cargarPerfil() async {
-    final u = await _service.getUsuarioActual();
+    final permisos = await PermisosEventos.cargar();
     if (mounted) {
       setState(() {
-        _perfilUsuario = u;
+        _permisos = permisos;
       });
     }
   }
@@ -56,15 +57,12 @@ class _DetalleEventoScreenState extends State<DetalleEventoScreen>
     super.dispose();
   }
 
-  bool get _esAdminOPastor {
-    final nivel = _perfilUsuario?['nivelRol'] as int? ?? 99;
-    return nivel <= 3;
-  }
+  bool get _esAdminOPastor => _permisos.puedeEditarEvento(_eventoActual);
 
   String get _nombreUsuarioActual =>
-      _perfilUsuario?['nombreCompleto'] ?? 'Líder';
+      _permisos.usuario?.nombreCompleto ?? 'Líder';
 
-  String get _uidActual => _perfilUsuario?['uid'] ?? '';
+  String get _uidActual => _permisos.uidActual;
 
   // ==========================================
   // ACCIONES DE POSTULACIÓN Y CONFIRMACIÓN
@@ -757,19 +755,20 @@ class _DetalleEventoScreenState extends State<DetalleEventoScreen>
                     ),
                   ),
                   const SizedBox(width: 8),
-                  ElevatedButton.icon(
-                    onPressed: () => _abrirModalPostular(grupos),
-                    icon: const Icon(Icons.person_add, size: 18),
-                    label: const Text('Postular'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.acento,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 12),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10)),
+                  if (_permisos.puedeAgregarAsistente(_eventoActual))
+                    ElevatedButton.icon(
+                      onPressed: () => _abrirModalPostular(grupos),
+                      icon: const Icon(Icons.person_add, size: 18),
+                      label: const Text('Postular'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.acento,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 12),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10)),
+                      ),
                     ),
-                  ),
                 ],
               ),
             ],
@@ -878,39 +877,42 @@ class _DetalleEventoScreenState extends State<DetalleEventoScreen>
                     ],
                   ),
                 ),
-                PopupMenuButton<String>(
-                  icon: const Icon(Icons.more_vert,
-                      color: AppColors.textoSecundario),
-                  onSelected: (val) {
-                    if (val == 'pago') _abrirModalPago(ins);
-                    if (val == 'eliminar') _eliminarPostulacion(ins);
-                  },
-                  itemBuilder: (ctx) => [
-                    if (!_eventoActual.esGratuito)
-                      const PopupMenuItem(
-                        value: 'pago',
-                        child: Row(
-                          children: [
-                            Icon(Icons.attach_money,
-                                size: 18, color: AppColors.exito),
-                            SizedBox(width: 8),
-                            Text('Registrar Pago / Abono'),
-                          ],
+                if (!_eventoActual.esGratuito ||
+                    _permisos.puedeQuitarAsistente(_eventoActual, ins))
+                  PopupMenuButton<String>(
+                    icon: const Icon(Icons.more_vert,
+                        color: AppColors.textoSecundario),
+                    onSelected: (val) {
+                      if (val == 'pago') _abrirModalPago(ins);
+                      if (val == 'eliminar') _eliminarPostulacion(ins);
+                    },
+                    itemBuilder: (ctx) => [
+                      if (!_eventoActual.esGratuito)
+                        const PopupMenuItem(
+                          value: 'pago',
+                          child: Row(
+                            children: [
+                              Icon(Icons.attach_money,
+                                  size: 18, color: AppColors.exito),
+                              SizedBox(width: 8),
+                              Text('Registrar Pago / Abono'),
+                            ],
+                          ),
                         ),
-                      ),
-                    const PopupMenuItem(
-                      value: 'eliminar',
-                      child: Row(
-                        children: [
-                          Icon(Icons.delete_outline,
-                              size: 18, color: AppColors.error),
-                          SizedBox(width: 8),
-                          Text('Eliminar Postulación'),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+                      if (_permisos.puedeQuitarAsistente(_eventoActual, ins))
+                        const PopupMenuItem(
+                          value: 'eliminar',
+                          child: Row(
+                            children: [
+                              Icon(Icons.delete_outline,
+                                  size: 18, color: AppColors.error),
+                              SizedBox(width: 8),
+                              Text('Eliminar Postulación'),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
               ],
             ),
             const SizedBox(height: 8),

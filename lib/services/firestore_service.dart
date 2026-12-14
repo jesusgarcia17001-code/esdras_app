@@ -1472,6 +1472,17 @@ class FirestoreService {
   CollectionReference _inscripcionesRef(String eventoId) =>
       _eventosRef.doc(eventoId).collection('inscripciones');
 
+  CollectionReference _mesasRef(String eventoId) =>
+      _eventosRef.doc(eventoId).collection('mesas');
+
+  CollectionReference _servidoresRef(String eventoId) =>
+      _eventosRef.doc(eventoId).collection('servidores');
+
+  /// Genera un ID determinista para inscripciones de miembros registrados,
+  /// evitando duplicados concurrentes sin afectar invitados externos ni registros previos.
+  static String idInscripcionDeterminista(String personaId) =>
+      'miembro_$personaId';
+
   /// Stream reactivo de eventos ordenados por fecha
   Stream<List<Evento>> getEventos({bool soloPublicados = false}) {
     Query query = _eventosRef.orderBy('fechaInicio', descending: false);
@@ -1502,11 +1513,19 @@ class FirestoreService {
     await _eventosRef.doc(evento.id).update(evento.toMap());
   }
 
-  /// Elimina un evento y todas sus inscripciones asociadas
+  /// Elimina un evento y todas sus inscripciones, mesas y servidores asociados
   Future<void> eliminarEvento(String eventoId) async {
     final subDocs = await _inscripcionesRef(eventoId).get();
+    final mesasDocs = await _mesasRef(eventoId).get();
+    final servidoresDocs = await _servidoresRef(eventoId).get();
     final batch = _db.batch();
     for (final doc in subDocs.docs) {
+      batch.delete(doc.reference);
+    }
+    for (final doc in mesasDocs.docs) {
+      batch.delete(doc.reference);
+    }
+    for (final doc in servidoresDocs.docs) {
       batch.delete(doc.reference);
     }
     batch.delete(_eventosRef.doc(eventoId));
@@ -1534,20 +1553,47 @@ class FirestoreService {
         .toList());
   }
 
-  /// Inscribe o postula a una persona (miembro o visita) a un evento
+  /// Inscribe o postula a una persona (miembro o visita) a un evento.
+  /// Para miembros con [personaId], usa un ID determinista y valida registros
+  /// antiguos para impedir duplicados incluso ante envíos simultáneos.
   Future<String?> inscribirPersonaEvento(InscripcionEvento inscripcion) async {
     try {
-      // Si tiene personaId, verificar si ya está inscrita en este evento
-      if (inscripcion.personaId != null && inscripcion.personaId!.isNotEmpty) {
+      final personaId = inscripcion.personaId;
+      if (personaId != null && personaId.isNotEmpty) {
+        // 1. Verificar inscripciones antiguas con ID automático
         final existentes = await _inscripcionesRef(inscripcion.eventoId)
-            .where('personaId', isEqualTo: inscripcion.personaId)
+            .where('personaId', isEqualTo: personaId)
+            .limit(1)
             .get();
         if (existentes.docs.isNotEmpty) {
-          return 'Esta persona ya se encuentra inscrita en este evento.';
+          final data = existentes.docs.first.data() as Map<String, dynamic>;
+          final resp = (data['d12Nombre'] ?? data['liderResponsableNombre'] ?? '').toString();
+          return resp.isNotEmpty
+              ? 'Ya agregada por $resp.'
+              : 'Esta persona ya se encuentra inscrita en este evento.';
         }
+
+        // 2. Creación atómica con ID determinista
+        final docRef = _inscripcionesRef(inscripcion.eventoId)
+            .doc(idInscripcionDeterminista(personaId));
+        final yaExiste = await _db.runTransaction<String?>((tx) async {
+          final snap = await tx.get(docRef);
+          if (snap.exists) {
+            final data = snap.data() as Map<String, dynamic>?;
+            final resp = (data?['d12Nombre'] ?? data?['liderResponsableNombre'] ?? '').toString();
+            return resp.isNotEmpty
+                ? 'Ya agregada por $resp.'
+                : 'Esta persona ya se encuentra inscrita en este evento.';
+          }
+          tx.set(docRef, inscripcion.toMap());
+          return null;
+        });
+        if (yaExiste != null) return yaExiste;
+      } else {
+        // Invitados externos sin personaId conservan ID automático
+        await _inscripcionesRef(inscripcion.eventoId).add(inscripcion.toMap());
       }
 
-      await _inscripcionesRef(inscripcion.eventoId).add(inscripcion.toMap());
       await recalcularTotalesEvento(inscripcion.eventoId);
       return null;
     } catch (e) {
@@ -1634,4 +1680,48 @@ class FirestoreService {
     }
   }
 
+  // ---- MESAS Y SERVIDORES DE EVENTOS ----
+
+  Stream<List<MesaEvento>> getMesasEvento(String eventoId) {
+    return _mesasRef(eventoId)
+        .orderBy('numero')
+        .snapshots()
+        .map((s) => s.docs
+            .map((d) => MesaEvento.fromMap(d.id, d.data() as Map<String, dynamic>))
+            .toList());
+  }
+
+  Future<String> crearMesaEvento(MesaEvento mesa) async {
+    final doc = await _mesasRef(mesa.eventoId).add(mesa.toMap());
+    return doc.id;
+  }
+
+  Future<void> actualizarMesaEvento(MesaEvento mesa) async {
+    if (mesa.id == null) return;
+    await _mesasRef(mesa.eventoId).doc(mesa.id).update(mesa.toMap());
+  }
+
+  Future<void> eliminarMesaEvento(String eventoId, String mesaId) async {
+    await _mesasRef(eventoId).doc(mesaId).delete();
+  }
+
+  Stream<List<ServidorEvento>> getServidoresEvento(String eventoId) {
+    return _servidoresRef(eventoId)
+        .orderBy('fechaAsignacion')
+        .snapshots()
+        .map((s) => s.docs
+            .map((d) => ServidorEvento.fromMap(
+                d.id, d.data() as Map<String, dynamic>))
+            .toList());
+  }
+
+  Future<void> guardarServidorEvento(ServidorEvento servidor) async {
+    await _servidoresRef(servidor.eventoId)
+        .doc(servidor.miembroId)
+        .set(servidor.toMap());
+  }
+
+  Future<void> eliminarServidorEvento(String eventoId, String miembroId) async {
+    await _servidoresRef(eventoId).doc(miembroId).delete();
+  }
 }
