@@ -15,6 +15,9 @@ class Grupo {
   final List<String> miembrosIds;
   final List<String> miembrosNombres;
   final DateTime fechaCreacion;
+  final String? ultimoEditorNombre;
+  final String? ultimoEditorId;
+  final DateTime? fechaUltimaModificacion;
 
   Grupo({
     this.id,
@@ -33,6 +36,9 @@ class Grupo {
     required this.miembrosIds,
     required this.miembrosNombres,
     required this.fechaCreacion,
+    this.ultimoEditorNombre,
+    this.ultimoEditorId,
+    this.fechaUltimaModificacion,
   });
 
   Map<String, dynamic> toMap() => {
@@ -51,6 +57,9 @@ class Grupo {
     'miembrosIds': miembrosIds,
     'miembrosNombres': miembrosNombres,
     'fechaCreacion': fechaCreacion,
+    'ultimoEditorNombre': ultimoEditorNombre,
+    'ultimoEditorId': ultimoEditorId,
+    'fechaUltimaModificacion': fechaUltimaModificacion,
   };
 
   factory Grupo.fromMap(String id, Map<String, dynamic> m) => Grupo(
@@ -70,5 +79,10 @@ class Grupo {
     miembrosIds: List<String>.from(m['miembrosIds'] ?? []),
     miembrosNombres: List<String>.from(m['miembrosNombres'] ?? []),
     fechaCreacion: (m['fechaCreacion'] as dynamic).toDate(),
+    ultimoEditorNombre: m['ultimoEditorNombre'],
+    ultimoEditorId: m['ultimoEditorId'],
+    fechaUltimaModificacion: m['fechaUltimaModificacion'] != null
+        ? (m['fechaUltimaModificacion'] as dynamic).toDate()
+        : null,
   );
 }

@@ -20,6 +20,9 @@ class _RolesScreenState extends State<RolesScreen>
   late TabController _tabCtrl;
   String? _iglesiaId;
   UsuarioIglesia? _usuarioActual;
+  String _busquedaLider = '';
+  int _filtroNivel = 0; // 0=Todos, 2=Pastoral (1-2), 3=Principales (3), 4=Línea (4), 5=Célula (5)
+  final _searchCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -28,12 +31,20 @@ class _RolesScreenState extends State<RolesScreen>
     _cargarDatos();
   }
 
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    _tabCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _cargarDatos() async {
     final usuario = await _iglesiaService.getUsuario();
     if (usuario?.iglesiaId != null) {
-      setState(() => _iglesiaId = usuario!.iglesiaId);
-      final u = await _rolesService
-          .getUsuarioActual(usuario!.iglesiaId!);
+      final igId = usuario!.iglesiaId!;
+      setState(() => _iglesiaId = igId);
+      await _rolesService.asegurarRolCreyente(igId);
+      final u = await _rolesService.getUsuarioActual(igId);
       setState(() => _usuarioActual = u);
     }
   }
@@ -42,41 +53,70 @@ class _RolesScreenState extends State<RolesScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.fondoPrincipal,
-appBar: AppBar(
-  backgroundColor: AppColors.fondoPrincipal,
-  title: const Text('Administradores y roles'),
-  actions: [
-    IconButton(
-      icon: const Icon(Icons.key_outlined),
-      tooltip: 'Códigos de invitación',
-      onPressed: () {
-        if (_iglesiaId != null) {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) =>
-                  CodigosScreen(iglesiaId: _iglesiaId!),
+      appBar: AppBar(
+        backgroundColor: AppColors.fondoPrincipal,
+        title: const Text('Equipo de Liderazgo y Roles'),
+        actions: [
+          if (_usuarioActual == null || _usuarioActual!.nivelRol <= 4)
+            IconButton(
+              icon: const Icon(Icons.key_outlined),
+              tooltip: 'Códigos de invitación',
+              onPressed: () {
+                if (_iglesiaId != null) {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          CodigosScreen(iglesiaId: _iglesiaId!),
+                    ),
+                  );
+                }
+              },
             ),
-          );
-        }
-      },
-    ),
-  ],
-  bottom: TabBar(controller: _tabCtrl,
-  indicatorColor: AppColors.textoPrimario,
-  labelColor: AppColors.textoPrimario,
-  unselectedLabelColor: AppColors.textoSecundario,
-  tabs: const [
-    Tab(text: 'Administradores'),
-    Tab(text: 'Roles'),
-  ],),
-),
+        ],
+        bottom: TabBar(
+          controller: _tabCtrl,
+          indicatorColor: AppColors.textoPrimario,
+          labelColor: AppColors.textoPrimario,
+          unselectedLabelColor: AppColors.textoSecundario,
+          tabs: const [
+            Tab(text: 'Equipo de Liderazgo'),
+            Tab(text: 'Roles y Permisos'),
+          ],
+        ),
+      ),
       
       body: _iglesiaId == null
           ? const Center(
               child: CircularProgressIndicator(
                   color: Color(0xFF6B5EFF)))
-          : TabBarView(
+          : (_usuarioActual != null && _usuarioActual!.nivelRol > 4)
+              ? const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(24.0),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.lock_outline,
+                            size: 64, color: AppColors.error),
+                        SizedBox(height: 16),
+                        Text('Acceso restringido',
+                            style: TextStyle(
+                                color: AppColors.textoPrimario,
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold)),
+                        SizedBox(height: 8),
+                        Text(
+                            'Solo Líderes de Línea, Pastores y Súper Usuarios tienen acceso a administradores y roles.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                color: AppColors.textoSecundario,
+                                fontSize: 14)),
+                      ],
+                    ),
+                  ),
+                )
+              : TabBarView(
               controller: _tabCtrl,
               children: [
                 _tabMiembros(),
@@ -105,21 +145,200 @@ appBar: AppBar(
               child: CircularProgressIndicator(
                   color: Color(0xFF6B5EFF)));
         }
-        final usuarios = snapshot.data!;
-        if (usuarios.isEmpty) {
-          return const Center(
-            child: Text('No hay miembros en la iglesia',
-                style: TextStyle(
-                    color: AppColors.textoTerciario, fontSize: 14)),
-          );
+        final todos = snapshot.data!;
+        // Filtro estricto: Solo Liderazgo activo (Nivel 1 al 5). Creyentes (Nivel 6) no entran aquí.
+        final lideres = todos.where((u) => u.nivelRol <= 5).toList();
+
+        final countPastoral = lideres.where((u) => u.nivelRol <= 2).length;
+        final countPrincipales = lideres.where((u) => u.nivelRol == 3).length;
+        final countLinea = lideres.where((u) => u.nivelRol == 4).length;
+        final countCelula = lideres.where((u) => u.nivelRol == 5).length;
+
+        // Filtrar según el chip seleccionado
+        List<UsuarioIglesia> filtrados = lideres;
+        if (_filtroNivel == 2) {
+          filtrados = lideres.where((u) => u.nivelRol <= 2).toList();
+        } else if (_filtroNivel == 3) {
+          filtrados = lideres.where((u) => u.nivelRol == 3).toList();
+        } else if (_filtroNivel == 4) {
+          filtrados = lideres.where((u) => u.nivelRol == 4).toList();
+        } else if (_filtroNivel == 5) {
+          filtrados = lideres.where((u) => u.nivelRol == 5).toList();
         }
-        return ListView.builder(
-          padding: const EdgeInsets.all(16),
-          itemCount: usuarios.length,
-          itemBuilder: (_, i) =>
-              _tarjetaUsuario(usuarios[i]),
+
+        // Filtrar por texto de búsqueda
+        if (_busquedaLider.trim().isNotEmpty) {
+          final query = _busquedaLider.trim().toLowerCase();
+          filtrados = filtrados.where((u) =>
+              u.nombreCompleto.toLowerCase().contains(query) ||
+              u.email.toLowerCase().contains(query) ||
+              u.rolNombre.toLowerCase().contains(query)).toList();
+        }
+
+        return Column(
+          children: [
+            // Barra de búsqueda rápida de líderes
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: AppColors.fondoTarjeta,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.borde),
+                ),
+                child: TextField(
+                  controller: _searchCtrl,
+                  style: const TextStyle(color: AppColors.textoPrimario, fontSize: 14),
+                  onChanged: (val) => setState(() => _busquedaLider = val),
+                  decoration: InputDecoration(
+                    hintText: 'Buscar líder por nombre o correo...',
+                    hintStyle: const TextStyle(color: AppColors.textoTerciario, fontSize: 13),
+                    prefixIcon: const Icon(Icons.search, color: AppColors.textoSecundario, size: 20),
+                    suffixIcon: _busquedaLider.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.close, color: AppColors.textoSecundario, size: 18),
+                            onPressed: () {
+                              _searchCtrl.clear();
+                              setState(() => _busquedaLider = '');
+                            },
+                          )
+                        : null,
+                    border: InputBorder.none,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  ),
+                ),
+              ),
+            ),
+
+            // Chips jerárquicos de clasificación pastoral
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  _chipNivel(
+                    label: 'Todos',
+                    conteo: lideres.length,
+                    nivelTarget: 0,
+                    color: const Color(0xFF6B5EFF),
+                  ),
+                  const SizedBox(width: 8),
+                  _chipNivel(
+                    label: '👑 Pastoral',
+                    conteo: countPastoral,
+                    nivelTarget: 2,
+                    color: const Color(0xFFFBBF24),
+                  ),
+                  const SizedBox(width: 8),
+                  _chipNivel(
+                    label: '⭐ Principales',
+                    conteo: countPrincipales,
+                    nivelTarget: 3,
+                    color: const Color(0xFF34D399),
+                  ),
+                  const SizedBox(width: 8),
+                  _chipNivel(
+                    label: '🔷 Línea',
+                    conteo: countLinea,
+                    nivelTarget: 4,
+                    color: const Color(0xFF60A5FA),
+                  ),
+                  const SizedBox(width: 8),
+                  _chipNivel(
+                    label: '🟢 Célula',
+                    conteo: countCelula,
+                    nivelTarget: 5,
+                    color: const Color(0xFFF97336),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // Lista clasificada de líderes
+            Expanded(
+              child: filtrados.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            _busquedaLider.isNotEmpty ? Icons.search_off : Icons.group_off_outlined,
+                            size: 48,
+                            color: AppColors.textoTerciario,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            _busquedaLider.isNotEmpty
+                                ? 'No se encontraron líderes con "$_busquedaLider"'
+                                : 'No hay líderes asignados en este nivel',
+                            style: const TextStyle(color: AppColors.textoSecundario, fontSize: 13),
+                          ),
+                        ],
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                      itemCount: filtrados.length,
+                      itemBuilder: (_, i) => _tarjetaUsuario(filtrados[i]),
+                    ),
+            ),
+          ],
         );
       },
+    );
+  }
+
+  Widget _chipNivel({
+    required String label,
+    required int conteo,
+    required int nivelTarget,
+    required Color color,
+  }) {
+    final seleccionado = _filtroNivel == nivelTarget;
+    return GestureDetector(
+      onTap: () => setState(() => _filtroNivel = nivelTarget),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: seleccionado ? color.withValues(alpha: 0.2) : AppColors.fondoTarjeta,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: seleccionado ? color : AppColors.borde,
+            width: seleccionado ? 1.5 : 1.0,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                color: seleccionado ? AppColors.textoPrimario : AppColors.textoSecundario,
+                fontSize: 12,
+                fontWeight: seleccionado ? FontWeight.bold : FontWeight.w500,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              decoration: BoxDecoration(
+                color: seleccionado ? color : AppColors.fondoInput,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                '$conteo',
+                style: TextStyle(
+                  color: seleccionado ? Colors.white : AppColors.textoTerciario,
+                  fontSize: 10,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -147,7 +366,7 @@ appBar: AppBar(
         borderRadius: BorderRadius.circular(14),
         border: esMiActual
             ? Border.all(
-                color: const Color(0xFF6B5EFF).withOpacity(0.5))
+                color: const Color(0xFF6B5EFF).withValues(alpha: 0.5))
             : null,
       ),
       child: Row(
@@ -156,7 +375,7 @@ appBar: AppBar(
             width: 42,
             height: 42,
             decoration: BoxDecoration(
-              color: color.withOpacity(0.15),
+              color: color.withValues(alpha: 0.15),
               borderRadius: BorderRadius.circular(12),
             ),
             child: u.fotoUrl != null
@@ -196,7 +415,7 @@ appBar: AppBar(
                             horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
                           color: const Color(0xFF6B5EFF)
-                              .withOpacity(0.2),
+                              .withValues(alpha: 0.2),
                           borderRadius:
                               BorderRadius.circular(6),
                         ),
@@ -209,16 +428,40 @@ appBar: AppBar(
                   ],
                 ),
                 const SizedBox(height: 4),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: color.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(u.rolNombre,
-                      style: TextStyle(
-                          color: color, fontSize: 11)),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: color.withValues(alpha: 0.3)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            u.nivelRol == 1
+                                ? '👑 '
+                                : u.nivelRol == 2
+                                    ? '🏛️ '
+                                    : u.nivelRol == 3
+                                        ? '⭐ '
+                                        : u.nivelRol == 4
+                                            ? '🔷 '
+                                            : '🟢 ',
+                            style: const TextStyle(fontSize: 10),
+                          ),
+                          Text(u.rolNombre,
+                              style: TextStyle(
+                                  color: color,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -338,7 +581,7 @@ appBar: AppBar(
                   width: 36,
                   height: 36,
                   decoration: BoxDecoration(
-                    color: color.withOpacity(0.15),
+                    color: color.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Center(
@@ -408,10 +651,12 @@ appBar: AppBar(
                                   color: Colors.redAccent))),
                     ],
                     onSelected: (v) {
-                      if (v == 'editar')
+                      if (v == 'editar') {
                         _abrirFormularioRol(rol: rol);
-                      if (v == 'eliminar')
+                      }
+                      if (v == 'eliminar') {
                         _confirmarEliminarRol(rol);
+                      }
                     },
                   ),
               ],
@@ -435,7 +680,7 @@ appBar: AppBar(
                   decoration: BoxDecoration(
                     color: esTotal
                         ? const Color(0xFF6B5EFF)
-                            .withOpacity(0.2)
+                            .withValues(alpha: 0.2)
                         : AppColors.fondoInput,
                     borderRadius: BorderRadius.circular(6),
                   ),
@@ -512,6 +757,7 @@ appBar: AppBar(
                               quienCambia: _usuarioActual!,
                               aQuien: usuario,
                             );
+                            if (!context.mounted) return;
                             Navigator.pop(context);
                             if (error != null) {
                               ScaffoldMessenger.of(context)
@@ -532,7 +778,7 @@ appBar: AppBar(
                       decoration: BoxDecoration(
                         color: esActual
                             ? const Color(0xFF6B5EFF)
-                                .withOpacity(0.2)
+                                .withValues(alpha: 0.2)
                             : AppColors.fondoPrincipal,
                         borderRadius:
                             BorderRadius.circular(12),
@@ -542,7 +788,7 @@ appBar: AppBar(
                               : puedeAsignar
                                   ? AppColors.fondoInput
                                   : AppColors.fondoInput
-                                      .withOpacity(0.3),
+                                      .withValues(alpha: 0.3),
                         ),
                       ),
                       child: Row(
@@ -596,6 +842,7 @@ appBar: AppBar(
             await _rolesService.editarRol(
                 _iglesiaId!, rol.id!, r);
           }
+          if (!mounted) return;
           Navigator.pop(context);
         },
       ),

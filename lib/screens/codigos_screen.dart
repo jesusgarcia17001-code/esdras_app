@@ -183,16 +183,16 @@ class _CodigosScreenState extends State<CodigosScreen> {
                           horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
                         color: activo && !expirado
-                            ? AppColors.exito.withOpacity(0.1)
-                            : AppColors.error.withOpacity(0.1),
+                            ? AppColors.exito.withValues(alpha: 0.1)
+                            : AppColors.error.withValues(alpha: 0.1),
                         borderRadius:
                             BorderRadius.circular(20),
                         border: Border.all(
                           color: activo && !expirado
                               ? AppColors.exito
-                                  .withOpacity(0.3)
+                                  .withValues(alpha: 0.3)
                               : AppColors.error
-                                  .withOpacity(0.3),
+                                  .withValues(alpha: 0.3),
                         ),
                       ),
                       child: Text(

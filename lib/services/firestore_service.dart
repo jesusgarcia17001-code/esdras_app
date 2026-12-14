@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -6,6 +7,10 @@ import '../models/miembro_model.dart';
 import '../models/grupo_model.dart';
 import '../models/academia_model.dart';
 import '../models/red_model.dart';
+import '../models/solicitud_eliminacion_model.dart';
+import '../models/usuario_iglesia_model.dart';
+import '../models/asistencia_model.dart';
+import '../models/evento_model.dart';
 
 class FirestoreService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
@@ -56,14 +61,158 @@ class FirestoreService {
         .map((s) => s.docs.length);
   }
 
+  Stream<int> contarAlumnosAcademia() {
+    return _db
+        .collection('iglesias')
+        .doc(iglesiaId)
+        .collection('academia')
+        .snapshots()
+        .map((s) {
+          int total = 0;
+          for (final doc in s.docs) {
+            final lista = doc.data()['alumnosIds'] as List?;
+            total += lista?.length ?? 0;
+          }
+          return total;
+        });
+  }
+
+  Stream<int> contarMiembrosSinRed() {
+    return _db
+        .collection('iglesias')
+        .doc(iglesiaId)
+        .collection('miembros')
+        .snapshots()
+        .map((s) {
+          int count = 0;
+          for (final d in s.docs) {
+            final data = d.data();
+            if (data['esLider'] == true) continue; // Excluir líderes
+            final redes = data['redesIds'] as List?;
+            final red = data['red'] as String?;
+            final sinRed = (redes == null || redes.isEmpty) &&
+                (red == null || red.isEmpty);
+            if (sinRed) {
+              count++;
+            }
+          }
+          return count;
+        });
+  }
+
+  Stream<int> contarMiembrosSinCelula() {
+    late StreamController<int> controller;
+    StreamSubscription? subMiembros;
+    StreamSubscription? subGrupos;
+
+    List<QueryDocumentSnapshot<Map<String, dynamic>>>? ultimosMiembros;
+    List<QueryDocumentSnapshot<Map<String, dynamic>>>? ultimosGrupos;
+
+    void recalcular() {
+      if (ultimosMiembros == null || ultimosGrupos == null) return;
+      final Set<String> miembrosEnGrupos = {};
+      for (final g in ultimosGrupos!) {
+        final data = g.data();
+        final miembros = data['miembrosIds'] as List?;
+        if (miembros != null) {
+          miembrosEnGrupos.addAll(miembros.map((e) => e.toString()));
+        }
+        final lideresC = data['lideresCedulaIds'] as List?;
+        if (lideresC != null) {
+          miembrosEnGrupos.addAll(lideresC.map((e) => e.toString()));
+        }
+        final lideresL = data['lideresLineaIds'] as List?;
+        if (lideresL != null) {
+          miembrosEnGrupos.addAll(lideresL.map((e) => e.toString()));
+        }
+      }
+
+      int count = 0;
+      for (final d in ultimosMiembros!) {
+        final data = d.data();
+        if (data['esLider'] == true) continue; // Excluir líderes
+        final redes = data['redesIds'] as List?;
+        final red = data['red'] as String?;
+        final tieneRed = (redes != null && redes.isNotEmpty) ||
+            (red != null && red.isNotEmpty);
+
+        if (tieneRed && !miembrosEnGrupos.contains(d.id)) {
+          count++;
+        }
+      }
+      if (!controller.isClosed) {
+        controller.add(count);
+      }
+    }
+
+    controller = StreamController<int>.broadcast(
+      onListen: () {
+        subMiembros = _db
+            .collection('iglesias')
+            .doc(iglesiaId)
+            .collection('miembros')
+            .snapshots()
+            .listen((s) {
+          ultimosMiembros = s.docs;
+          recalcular();
+        });
+        subGrupos = _db
+            .collection('iglesias')
+            .doc(iglesiaId)
+            .collection('grupos')
+            .snapshots()
+            .listen((s) {
+          ultimosGrupos = s.docs;
+          recalcular();
+        });
+      },
+      onCancel: () {
+        subMiembros?.cancel();
+        subGrupos?.cancel();
+      },
+    );
+
+    return controller.stream;
+  }
+
+  Future<Map<String, String>> _obtenerDatosAuditoria() async {
+    final user = _auth.currentUser;
+    if (user == null) return {'id': '', 'nombre': 'Administrador'};
+    String nombre = user.displayName ?? '';
+    if (nombre.trim().isEmpty) {
+      try {
+        final doc = await _db.collection('usuarios').doc(user.uid).get();
+        if (doc.exists) {
+          nombre = doc.data()?['nombreCompleto'] ?? '';
+        }
+      } catch (_) {}
+    }
+    if (nombre.trim().isEmpty) {
+      nombre = user.email?.split('@').first ?? 'Administrador';
+    }
+    if (nombre.length > 22) {
+      nombre = '${nombre.substring(0, 20)}...';
+    }
+    return {
+      'id': user.uid,
+      'nombre': nombre,
+    };
+  }
+
   // ---- MIEMBROS ----
   Future<String?> agregarMiembro(Miembro miembro) async {
     try {
+      final auditoria = await _obtenerDatosAuditoria();
+      final mapa = miembro.toMap();
+      mapa['ultimoEditorId'] = auditoria['id'];
+      mapa['ultimoEditorNombre'] = auditoria['nombre'];
+      mapa['fechaUltimaModificacion'] = DateTime.now();
+
       final doc = await _db
           .collection('iglesias')
           .doc(iglesiaId)
           .collection('miembros')
-          .add(miembro.toMap());
+          .add(mapa);
       await _sincronizarRedesDeMiembro(
         miembroId: doc.id,
         nombreCompleto: miembro.nombreCompleto,
@@ -86,6 +235,21 @@ class FirestoreService {
         .map((s) => s.docs
             .map((d) => Miembro.fromMap(d.id, d.data()))
             .toList());
+  }
+
+  Future<Miembro?> getMiembroPorId(String miembroId) async {
+    try {
+      final doc = await _db
+          .collection('iglesias')
+          .doc(iglesiaId)
+          .collection('miembros')
+          .doc(miembroId)
+          .get();
+      if (doc.exists && doc.data() != null) {
+        return Miembro.fromMap(doc.id, doc.data()!);
+      }
+    } catch (_) {}
+    return null;
   }
 
   Future<void> eliminarMiembro(String miembroId) async {
@@ -129,7 +293,13 @@ class FirestoreService {
         ? List<String>.from(anteriorSnap.data()!['redesIds'] ?? [])
         : <String>[];
 
-    await ref.update(miembro.toMap());
+    final auditoria = await _obtenerDatosAuditoria();
+    final mapa = miembro.toMap();
+    mapa['ultimoEditorId'] = auditoria['id'];
+    mapa['ultimoEditorNombre'] = auditoria['nombre'];
+    mapa['fechaUltimaModificacion'] = DateTime.now();
+
+    await ref.update(mapa);
 
     await _sincronizarRedesDeMiembro(
       miembroId: miembroId,
@@ -138,6 +308,94 @@ class FirestoreService {
       esLiderNuevo: miembro.esLider,
       redesAnterioresIds: redesAnterioresIds,
     );
+  }
+
+  /// Vincula una ficha de Miembro con una cuenta digital de la aplicación (UsuarioIglesia)
+  Future<String?> vincularMiembroConUsuario({
+    required String miembroId,
+    required String usuarioUid,
+    required String rolId,
+    required String rolNombre,
+    required int nivelRol,
+  }) async {
+    try {
+      // 1. Actualizar el documento de miembro
+      await _db
+          .collection('iglesias')
+          .doc(iglesiaId)
+          .collection('miembros')
+          .doc(miembroId)
+          .update({
+        'usuarioUid': usuarioUid,
+        'rolId': rolId,
+        'rolNombre': rolNombre,
+        'nivelRol': nivelRol,
+        'fechaUltimaModificacion': DateTime.now(),
+      });
+
+      // 2. Asociar el miembroId al documento del usuario en la iglesia
+      await _db
+          .collection('iglesias')
+          .doc(iglesiaId)
+          .collection('usuarios')
+          .doc(usuarioUid)
+          .update({
+        'miembroId': miembroId,
+      });
+
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  /// Desvincula una ficha de Miembro de su cuenta digital en la app
+  Future<String?> desvincularMiembroDeUsuario({
+    required String miembroId,
+    String? usuarioUid,
+  }) async {
+    try {
+      await _db
+          .collection('iglesias')
+          .doc(iglesiaId)
+          .collection('miembros')
+          .doc(miembroId)
+          .update({
+        'usuarioUid': null,
+        'rolId': null,
+        'rolNombre': null,
+        'nivelRol': null,
+        'fechaUltimaModificacion': DateTime.now(),
+      });
+
+      if (usuarioUid != null && usuarioUid.isNotEmpty) {
+        await _db
+            .collection('iglesias')
+            .doc(iglesiaId)
+            .collection('usuarios')
+            .doc(usuarioUid)
+            .update({
+          'miembroId': null,
+        });
+      }
+
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  /// Obtiene los usuarios de la iglesia que aún no tienen una ficha de Miembro vinculada
+  Stream<List<UsuarioIglesia>> getUsuariosSinVincular() {
+    return _db
+        .collection('iglesias')
+        .doc(iglesiaId)
+        .collection('usuarios')
+        .snapshots()
+        .map((s) => s.docs
+            .map((d) => UsuarioIglesia.fromMap(d.data()))
+            .where((u) => u.miembroId == null || u.miembroId!.isEmpty)
+            .toList());
   }
 
   /// Mantiene sincronizados los arreglos `lideresIds`/`miembrosIds` de cada
@@ -306,11 +564,17 @@ class FirestoreService {
 
   Future<String?> agregarGrupo(Grupo grupo) async {
     try {
+      final auditoria = await _obtenerDatosAuditoria();
+      final mapa = grupo.toMap();
+      mapa['ultimoEditorId'] = auditoria['id'];
+      mapa['ultimoEditorNombre'] = auditoria['nombre'];
+      mapa['fechaUltimaModificacion'] = DateTime.now();
+
       await _db
           .collection('iglesias')
           .doc(iglesiaId)
           .collection('grupos')
-          .add(grupo.toMap());
+          .add(mapa);
       return null;
     } catch (e) {
       return e.toString();
@@ -327,12 +591,18 @@ class FirestoreService {
   }
 
   Future<void> actualizarGrupo(String grupoId, Grupo grupo) async {
+    final auditoria = await _obtenerDatosAuditoria();
+    final mapa = grupo.toMap();
+    mapa['ultimoEditorId'] = auditoria['id'];
+    mapa['ultimoEditorNombre'] = auditoria['nombre'];
+    mapa['fechaUltimaModificacion'] = DateTime.now();
+
     await _db
         .collection('iglesias')
         .doc(iglesiaId)
         .collection('grupos')
         .doc(grupoId)
-        .update(grupo.toMap());
+        .update(mapa);
   }
 
   // ---- ACADEMIA ----
@@ -408,6 +678,301 @@ class FirestoreService {
     } catch (e) {
       return e.toString();
     }
+  }
+
+  // ---- EVALUACIONES Y CALIFICACIONES DE ACADEMIA ----
+
+  Stream<List<EvaluacionAcademia>> getEvaluaciones(String nivelId) {
+    return _db
+        .collection('iglesias')
+        .doc(iglesiaId)
+        .collection('academia')
+        .doc(nivelId)
+        .collection('evaluaciones')
+        .orderBy('fechaEntrega', descending: false)
+        .snapshots()
+        .map((s) => s.docs
+            .map((d) => EvaluacionAcademia.fromMap(d.id, d.data()))
+            .toList());
+  }
+
+  Future<String?> agregarEvaluacion(
+      String nivelId, EvaluacionAcademia evaluacion) async {
+    try {
+      final doc = await _db
+          .collection('iglesias')
+          .doc(iglesiaId)
+          .collection('academia')
+          .doc(nivelId)
+          .collection('evaluaciones')
+          .add(evaluacion.toMap());
+      return doc.id;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  Future<void> actualizarEvaluacion(
+      String nivelId, String evaluacionId, EvaluacionAcademia evaluacion) async {
+    await _db
+        .collection('iglesias')
+        .doc(iglesiaId)
+        .collection('academia')
+        .doc(nivelId)
+        .collection('evaluaciones')
+        .doc(evaluacionId)
+        .update(evaluacion.toMap());
+  }
+
+  Future<void> eliminarEvaluacion(String nivelId, String evaluacionId) async {
+    await _db
+        .collection('iglesias')
+        .doc(iglesiaId)
+        .collection('academia')
+        .doc(nivelId)
+        .collection('evaluaciones')
+        .doc(evaluacionId)
+        .delete();
+  }
+
+  Stream<List<CalificacionAlumno>> getCalificacionesEvaluacion(
+      String nivelId, String evaluacionId) {
+    return _db
+        .collection('iglesias')
+        .doc(iglesiaId)
+        .collection('academia')
+        .doc(nivelId)
+        .collection('evaluaciones')
+        .doc(evaluacionId)
+        .collection('calificaciones')
+        .snapshots()
+        .map((s) => s.docs
+            .map((d) => CalificacionAlumno.fromMap(d.id, d.data()))
+            .toList());
+  }
+
+  Future<void> guardarCalificacionesLote(
+      String nivelId,
+      String evaluacionId,
+      List<CalificacionAlumno> calificaciones) async {
+    final batch = _db.batch();
+    for (final c in calificaciones) {
+      final ref = _db
+          .collection('iglesias')
+          .doc(iglesiaId)
+          .collection('academia')
+          .doc(nivelId)
+          .collection('evaluaciones')
+          .doc(evaluacionId)
+          .collection('calificaciones')
+          .doc(c.alumnoId);
+      batch.set(ref, c.toMap(), SetOptions(merge: true));
+    }
+    await batch.commit();
+  }
+
+  /// Promueve o gradúa a un alumno de un nivel al siguiente
+  Future<void> promoverAlumnoNivel({
+    required String nivelOrigenId,
+    required String nivelOrigenNombre,
+    required String? nivelDestinoId,
+    required String? nivelDestinoNombre,
+    required String alumnoId,
+    required String alumnoNombre,
+    required double promedioFinal,
+    required double porcentajeAsistencia,
+    required String promovidoPorId,
+    required String promovidoPorNombre,
+    String? notas,
+  }) async {
+    final batch = _db.batch();
+
+    // 1. Quitar alumno del nivel de origen
+    final origenRef = _db
+        .collection('iglesias')
+        .doc(iglesiaId)
+        .collection('academia')
+        .doc(nivelOrigenId);
+    batch.update(origenRef, {
+      'alumnosIds': FieldValue.arrayRemove([alumnoId]),
+      'alumnosNombres': FieldValue.arrayRemove([alumnoNombre]),
+    });
+
+    // 2. Si hay nivel de destino, agregar alumno
+    if (nivelDestinoId != null && nivelDestinoId.isNotEmpty) {
+      final destinoRef = _db
+          .collection('iglesias')
+          .doc(iglesiaId)
+          .collection('academia')
+          .doc(nivelDestinoId);
+      batch.update(destinoRef, {
+        'alumnosIds': FieldValue.arrayUnion([alumnoId]),
+        'alumnosNombres': FieldValue.arrayUnion([alumnoNombre]),
+      });
+    }
+
+    // 3. Registrar el avance en el histórico de la iglesia
+    final avance = RegistroAvanceAlumno(
+      alumnoId: alumnoId,
+      alumnoNombre: alumnoNombre,
+      nivelOrigenId: nivelOrigenId,
+      nivelOrigenNombre: nivelOrigenNombre,
+      nivelDestinoId: nivelDestinoId,
+      nivelDestinoNombre: nivelDestinoNombre,
+      promedioFinal: promedioFinal,
+      porcentajeAsistencia: porcentajeAsistencia,
+      aprobado: true,
+      fechaPromocion: DateTime.now(),
+      promovidoPorId: promovidoPorId,
+      promovidoPorNombre: promovidoPorNombre,
+      notas: notas ?? '',
+    );
+
+    final avanceRef = _db
+        .collection('iglesias')
+        .doc(iglesiaId)
+        .collection('academia_avances')
+        .doc();
+    batch.set(avanceRef, avance.toMap());
+
+    await batch.commit();
+  }
+
+  Stream<List<RegistroAvanceAlumno>> getHistorialAvancesAlumno(String alumnoId) {
+    return _db
+        .collection('iglesias')
+        .doc(iglesiaId)
+        .collection('academia_avances')
+        .where('alumnoId', isEqualTo: alumnoId)
+        .orderBy('fechaPromocion', descending: true)
+        .snapshots()
+        .map((s) => s.docs
+            .map((d) => RegistroAvanceAlumno.fromMap(d.id, d.data()))
+            .toList());
+  }
+
+  /// Inicializa los 4 niveles canónicos de la Academia si aún no existen
+  Future<void> inicializarNivelesCanonicos() async {
+    final existentes = await _db
+        .collection('iglesias')
+        .doc(iglesiaId)
+        .collection('academia')
+        .get();
+
+    if (existentes.docs.isNotEmpty) return;
+
+    final batch = _db.batch();
+    final niveles = [
+      NivelAcademia(
+        nombre: 'Nivel I: Fundamentos',
+        descripcion: 'Fundamentos de la fe, doctrina básica y vida en Cristo.',
+        profesoresIds: [],
+        profesoresNombres: [],
+        alumnosIds: [],
+        alumnosNombres: [],
+        fechaCreacion: DateTime.now(),
+        numeroNivel: 1,
+        notaMinimaAprobatoria: 14.0,
+        porcentajeAsistenciaMinimo: 75,
+      ),
+      NivelAcademia(
+        nombre: 'Nivel II: Carácter y Discipulado',
+        descripcion: 'Formación del carácter cristiano, mayordomía y santidad.',
+        profesoresIds: [],
+        profesoresNombres: [],
+        alumnosIds: [],
+        alumnosNombres: [],
+        fechaCreacion: DateTime.now().add(const Duration(seconds: 1)),
+        numeroNivel: 2,
+        notaMinimaAprobatoria: 14.0,
+        porcentajeAsistenciaMinimo: 75,
+      ),
+      NivelAcademia(
+        nombre: 'Nivel III: Liderazgo y Ministerio',
+        descripcion: 'Principios de liderazgo bíblico, dones y servicio ministerial.',
+        profesoresIds: [],
+        profesoresNombres: [],
+        alumnosIds: [],
+        alumnosNombres: [],
+        fechaCreacion: DateTime.now().add(const Duration(seconds: 2)),
+        numeroNivel: 3,
+        notaMinimaAprobatoria: 14.0,
+        porcentajeAsistenciaMinimo: 75,
+      ),
+      NivelAcademia(
+        nombre: 'Nivel IV: Multiplicación Celular',
+        descripcion: 'Evangelismo, plantación de células y mentoría pastoral.',
+        profesoresIds: [],
+        profesoresNombres: [],
+        alumnosIds: [],
+        alumnosNombres: [],
+        fechaCreacion: DateTime.now().add(const Duration(seconds: 3)),
+        numeroNivel: 4,
+        notaMinimaAprobatoria: 14.0,
+        porcentajeAsistenciaMinimo: 80,
+      ),
+    ];
+
+    for (final n in niveles) {
+      final docRef = _db
+          .collection('iglesias')
+          .doc(iglesiaId)
+          .collection('academia')
+          .doc();
+      batch.set(docRef, n.toMap());
+    }
+
+    await batch.commit();
+  }
+
+  /// Actualiza el estado de integración pastoral de un miembro
+  Future<void> actualizarEstadoIntegracion({
+    required String miembroId,
+    required String nuevoEstado,
+  }) async {
+    final auditoria = await _obtenerDatosAuditoria();
+    await _db
+        .collection('iglesias')
+        .doc(iglesiaId)
+        .collection('miembros')
+        .doc(miembroId)
+        .update({
+      'estadoIntegracion': nuevoEstado,
+      'ultimoEditorId': auditoria['id'],
+      'ultimoEditorNombre': auditoria['nombre'],
+      'fechaUltimaModificacion': DateTime.now(),
+    });
+  }
+
+  /// Añade una nota pastoral confidencial al expediente
+  Future<void> agregarNotaPastoral({
+    required String miembroId,
+    required String nota,
+    required String autorNombre,
+  }) async {
+    final ahora = DateTime.now();
+    final fechaStr = '${ahora.day.toString().padLeft(2, "0")}/${ahora.month.toString().padLeft(2, "0")}/${ahora.year} ${ahora.hour.toString().padLeft(2, "0")}:${ahora.minute.toString().padLeft(2, "0")}';
+    final textoNota = '[$fechaStr · $autorNombre]: $nota';
+
+    final ref = _db
+        .collection('iglesias')
+        .doc(iglesiaId)
+        .collection('miembros')
+        .doc(miembroId);
+
+    final snap = await ref.get();
+    final notasPrevias = (snap.data()?['notas'] ?? '').toString();
+    final notasActualizadas = notasPrevias.isEmpty
+        ? textoNota
+        : '$textoNota\n\n$notasPrevias';
+
+    final auditoria = await _obtenerDatosAuditoria();
+    await ref.update({
+      'notas': notasActualizadas,
+      'ultimoEditorId': auditoria['id'],
+      'ultimoEditorNombre': auditoria['nombre'],
+      'fechaUltimaModificacion': DateTime.now(),
+    });
   }
 
   // ---- REDES ----
@@ -539,4 +1104,534 @@ class FirestoreService {
       }
     }
   }
+
+  // ---- SOLICITUDES DE ELIMINACIÓN ----
+  Future<String?> crearSolicitudEliminacion(
+      SolicitudEliminacion solicitud) async {
+    try {
+      await _db
+          .collection('iglesias')
+          .doc(iglesiaId)
+          .collection('solicitudes_eliminacion')
+          .add(solicitud.toMap());
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Stream<List<SolicitudEliminacion>> getSolicitudesEliminacionPendientes() {
+    return _db
+        .collection('iglesias')
+        .doc(iglesiaId)
+        .collection('solicitudes_eliminacion')
+        .where('estado', isEqualTo: 'pendiente')
+        .snapshots()
+        .map((s) {
+      final lista = s.docs
+          .map((d) => SolicitudEliminacion.fromMap(d.id, d.data()))
+          .toList();
+      lista.sort((a, b) => b.fechaSolicitud.compareTo(a.fechaSolicitud));
+      return lista;
+    });
+  }
+
+  Stream<int> contarSolicitudesPendientes() {
+    return _db
+        .collection('iglesias')
+        .doc(iglesiaId)
+        .collection('solicitudes_eliminacion')
+        .where('estado', isEqualTo: 'pendiente')
+        .snapshots()
+        .map((s) => s.docs.length);
+  }
+
+  Future<bool> tieneSolicitudPendiente(String elementoId) async {
+    try {
+      final snap = await _db
+          .collection('iglesias')
+          .doc(iglesiaId)
+          .collection('solicitudes_eliminacion')
+          .where('elementoId', isEqualTo: elementoId)
+          .where('estado', isEqualTo: 'pendiente')
+          .limit(1)
+          .get();
+      return snap.docs.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<String?> aprobarSolicitudEliminacion({
+    required SolicitudEliminacion solicitud,
+    required String resolutorId,
+    required String resolutorNombre,
+  }) async {
+    try {
+      // 1. Ejecutar la eliminación real según el tipo
+      if (solicitud.tipoElemento == 'miembro') {
+        await eliminarMiembro(solicitud.elementoId);
+      } else if (solicitud.tipoElemento == 'grupo') {
+        await eliminarGrupo(solicitud.elementoId);
+      }
+
+      // 2. Marcar la solicitud como aprobada
+      if (solicitud.id != null) {
+        await _db
+            .collection('iglesias')
+            .doc(iglesiaId)
+            .collection('solicitudes_eliminacion')
+            .doc(solicitud.id)
+            .update({
+          'estado': 'aprobada',
+          'resolutorId': resolutorId,
+          'resolutorNombre': resolutorNombre,
+          'fechaResolucion': DateTime.now(),
+        });
+      }
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<String?> rechazarSolicitudEliminacion({
+    required String solicitudId,
+    required String resolutorId,
+    required String resolutorNombre,
+    required String motivoRechazo,
+  }) async {
+    try {
+      await _db
+          .collection('iglesias')
+          .doc(iglesiaId)
+          .collection('solicitudes_eliminacion')
+          .doc(solicitudId)
+          .update({
+        'estado': 'rechazada',
+        'resolutorId': resolutorId,
+        'resolutorNombre': resolutorNombre,
+        'fechaResolucion': DateTime.now(),
+        'motivoRechazo': motivoRechazo,
+      });
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  // ---- CUMPLEAÑOS ----
+  /// Obtiene los miembros que cumplen años hoy, mañana o en 2 días.
+  /// Se puede filtrar por grupoId o redesIds según el rol del usuario conectado.
+  Stream<List<Miembro>> getCumpleanerosProximos({
+    String? grupoId,
+    List<String>? redesIds,
+    bool filtrarPorGrupo = false,
+    bool filtrarPorRedes = false,
+  }) {
+    return _db
+        .collection('iglesias')
+        .doc(iglesiaId)
+        .collection('miembros')
+        .snapshots()
+        .map((s) {
+      final miembros = s.docs
+          .map((d) => Miembro.fromMap(d.id, d.data()))
+          .where((m) {
+        if (m.estado == 'Inactivo' || m.fechaNacimiento == null) {
+          return false;
+        }
+
+        // Filtro por grupo si aplica (Líder de Célula)
+        if (filtrarPorGrupo && grupoId != null && grupoId.isNotEmpty) {
+          if (m.grupoId != grupoId) return false;
+        }
+
+        // Filtro por redes si aplica (Líder de Línea)
+        if (filtrarPorRedes && redesIds != null && redesIds.isNotEmpty) {
+          final tieneRedEnComun =
+              m.redesIds.any((r) => redesIds.contains(r));
+          if (!tieneRedEnComun) return false;
+        }
+
+        return m.tieneCumpleanosProximo;
+      }).toList();
+
+      // Ordenar: primero los de hoy (dias == 0), luego mañana (1), luego en 2 días (2)
+      miembros.sort((a, b) {
+        final diasA = a.diasParaCumpleanos ?? 99;
+        final diasB = b.diasParaCumpleanos ?? 99;
+        if (diasA != diasB) return diasA.compareTo(diasB);
+        return a.nombreCompleto.compareTo(b.nombreCompleto);
+      });
+
+      return miembros;
+    });
+  }
+
+  // =========================================================================
+  // MOTOR UNIVERSAL DE ASISTENCIAS Y REPORTES JERÁRQUICOS (FASE 2)
+  // =========================================================================
+
+  CollectionReference get _reportesRef =>
+      _db.collection('iglesias').doc(iglesiaId).collection('reportes_reuniones');
+
+  CollectionReference get _asistenciasMiembrosRef =>
+      _db.collection('iglesias').doc(iglesiaId).collection('asistencias_miembros');
+
+  /// Crea un nuevo reporte de reunión e indexa las asistencias individuales
+  Future<String?> crearReporteReunion(ReporteReunion reporte) async {
+    try {
+      final docRef = _reportesRef.doc();
+      final batch = _db.batch();
+
+      // 1. Guardar documento principal del reporte
+      batch.set(docRef, reporte.toMap());
+
+      // 2. Indexar asistencias por cada miembro para consultas históricas y gráficas
+      for (final a in reporte.asistencias) {
+        if (a.miembroId.isEmpty) continue;
+        final asisDocId = '${docRef.id}_${a.miembroId}';
+        final asisDocRef = _asistenciasMiembrosRef.doc(asisDocId);
+
+        final registro = RegistroAsistenciaPersona(
+          id: asisDocId,
+          miembroId: a.miembroId,
+          reporteId: docRef.id,
+          tipoReunion: reporte.tipo,
+          fecha: reporte.fecha,
+          estado: a.estado,
+          grupoId: reporte.grupoId,
+          grupoNombre: reporte.grupoNombre,
+        );
+
+        batch.set(asisDocRef, registro.toMap());
+      }
+
+      await batch.commit();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  /// Actualiza un reporte existente y sincroniza los registros individuales
+  Future<String?> actualizarReporteReunion(ReporteReunion reporte) async {
+    if (reporte.id == null) return 'ID de reporte nulo';
+    try {
+      final docRef = _reportesRef.doc(reporte.id);
+      final batch = _db.batch();
+
+      batch.update(docRef, {
+        ...reporte.toMap(),
+        'fechaUltimaModificacion': Timestamp.now(),
+      });
+
+      // Actualizar o crear registros de asistencia de los miembros
+      for (final a in reporte.asistencias) {
+        if (a.miembroId.isEmpty) continue;
+        final asisDocId = '${reporte.id}_${a.miembroId}';
+        final asisDocRef = _asistenciasMiembrosRef.doc(asisDocId);
+
+        final registro = RegistroAsistenciaPersona(
+          id: asisDocId,
+          miembroId: a.miembroId,
+          reporteId: reporte.id!,
+          tipoReunion: reporte.tipo,
+          fecha: reporte.fecha,
+          estado: a.estado,
+          grupoId: reporte.grupoId,
+          grupoNombre: reporte.grupoNombre,
+        );
+
+        batch.set(asisDocRef, registro.toMap());
+      }
+
+      await batch.commit();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  /// Cambia el estado del reporte según el nivel en la cadena de mando
+  /// (Líder de Línea verifica, Pastor/Líder Principal aprueba, o devuelve con observaciones)
+  Future<String?> cambiarEstadoReporte({
+    required String reporteId,
+    required String nuevoEstado,
+    required String revisorId,
+    required String revisorNombre,
+    String? notaRevision,
+  }) async {
+    try {
+      final data = <String, dynamic>{
+        'estado': nuevoEstado,
+        'fechaUltimaModificacion': Timestamp.now(),
+      };
+
+      if (notaRevision != null) {
+        data['notaRevision'] = notaRevision;
+      }
+
+      if (nuevoEstado == EstadoReporte.verificadoPorLinea) {
+        data['verificadoPorId'] = revisorId;
+        data['verificadoPorNombre'] = revisorNombre;
+        data['fechaVerificacion'] = Timestamp.now();
+      } else if (nuevoEstado == EstadoReporte.aprobadoPastoral) {
+        data['aprobadoPorId'] = revisorId;
+        data['aprobadoPorNombre'] = revisorNombre;
+        data['fechaAprobacion'] = Timestamp.now();
+      }
+
+      await _reportesRef.doc(reporteId).update(data);
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  /// Elimina un reporte y sus registros asociados
+  Future<String?> eliminarReporteReunion(String reporteId) async {
+    try {
+      final docRef = _reportesRef.doc(reporteId);
+      final asisSnapshot = await _asistenciasMiembrosRef
+          .where('reporteId', isEqualTo: reporteId)
+          .get();
+
+      final batch = _db.batch();
+      batch.delete(docRef);
+      for (final doc in asisSnapshot.docs) {
+        batch.delete(doc.reference);
+      }
+
+      await batch.commit();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  /// Obtiene los reportes de reuniones con filtros opcionales de jerarquía
+  Stream<List<ReporteReunion>> getReportesReuniones({
+    String? grupoId,
+    String? liderLineaId,
+    String? tipo,
+    String? estado,
+  }) {
+    Query query = _reportesRef.orderBy('fecha', descending: true);
+
+    if (grupoId != null && grupoId.isNotEmpty) {
+      query = query.where('grupoId', isEqualTo: grupoId);
+    }
+    if (liderLineaId != null && liderLineaId.isNotEmpty) {
+      query = query.where('liderLineaId', isEqualTo: liderLineaId);
+    }
+    if (tipo != null && tipo.isNotEmpty) {
+      query = query.where('tipo', isEqualTo: tipo);
+    }
+    if (estado != null && estado.isNotEmpty) {
+      query = query.where('estado', isEqualTo: estado);
+    }
+
+    return query.snapshots().map((s) => s.docs
+        .map((d) => ReporteReunion.fromMap(
+            d.id, d.data() as Map<String, dynamic>))
+        .toList());
+  }
+
+  /// Historial cronológico de asistencias de una persona específica
+  Stream<List<RegistroAsistenciaPersona>> getHistorialAsistenciaMiembro(
+      String miembroId) {
+    return _asistenciasMiembrosRef
+        .where('miembroId', isEqualTo: miembroId)
+        .snapshots()
+        .map((s) {
+      final lista = s.docs
+          .map((d) => RegistroAsistenciaPersona.fromMap(
+              d.id, d.data() as Map<String, dynamic>))
+          .toList();
+      lista.sort((a, b) => b.fecha.compareTo(a.fecha));
+      return lista;
+    });
+  }
+
+  /// Métricas y datos para la gráfica de asistencia y semáforo de fidelidad
+  Stream<ResumenAsistenciaMiembro> getResumenAsistenciaMiembro(
+      String miembroId) {
+    return getHistorialAsistenciaMiembro(miembroId)
+        .map((registros) => ResumenAsistenciaMiembro.calcular(registros));
+  }
+
+  // ==========================================
+  // MÓDULO DE EVENTOS, ENCUENTROS Y POSTULACIÓN CELULAR
+  // ==========================================
+
+  CollectionReference get _eventosRef =>
+      _db.collection('iglesias').doc(iglesiaId).collection('eventos');
+
+  CollectionReference _inscripcionesRef(String eventoId) =>
+      _eventosRef.doc(eventoId).collection('inscripciones');
+
+  /// Stream reactivo de eventos ordenados por fecha
+  Stream<List<Evento>> getEventos({bool soloPublicados = false}) {
+    Query query = _eventosRef.orderBy('fechaInicio', descending: false);
+    if (soloPublicados) {
+      query = query.where('estado', isEqualTo: EstadoEvento.publicado);
+    }
+    return query.snapshots().map((snapshot) => snapshot.docs
+        .map((d) => Evento.fromMap(d.id, d.data() as Map<String, dynamic>))
+        .toList());
+  }
+
+  /// Obtiene un evento por su ID
+  Future<Evento?> getEventoPorId(String eventoId) async {
+    final doc = await _eventosRef.doc(eventoId).get();
+    if (!doc.exists || doc.data() == null) return null;
+    return Evento.fromMap(doc.id, doc.data() as Map<String, dynamic>);
+  }
+
+  /// Crea un nuevo evento en Firestore
+  Future<String> crearEvento(Evento evento) async {
+    final doc = await _eventosRef.add(evento.toMap());
+    return doc.id;
+  }
+
+  /// Actualiza los datos de un evento
+  Future<void> actualizarEvento(Evento evento) async {
+    if (evento.id == null) return;
+    await _eventosRef.doc(evento.id).update(evento.toMap());
+  }
+
+  /// Elimina un evento y todas sus inscripciones asociadas
+  Future<void> eliminarEvento(String eventoId) async {
+    final subDocs = await _inscripcionesRef(eventoId).get();
+    final batch = _db.batch();
+    for (final doc in subDocs.docs) {
+      batch.delete(doc.reference);
+    }
+    batch.delete(_eventosRef.doc(eventoId));
+    await batch.commit();
+  }
+
+  /// Stream reactivo de inscripciones de un evento con filtros opcionales
+  Stream<List<InscripcionEvento>> getInscripcionesEvento(
+    String eventoId, {
+    String? grupoId,
+    String? liderResponsableId,
+  }) {
+    Query query = _inscripcionesRef(eventoId).orderBy('fechaInscripcion', descending: false);
+
+    if (grupoId != null && grupoId.isNotEmpty) {
+      query = query.where('grupoId', isEqualTo: grupoId);
+    }
+    if (liderResponsableId != null && liderResponsableId.isNotEmpty) {
+      query = query.where('liderResponsableId', isEqualTo: liderResponsableId);
+    }
+
+    return query.snapshots().map((snapshot) => snapshot.docs
+        .map((d) =>
+            InscripcionEvento.fromMap(d.id, d.data() as Map<String, dynamic>))
+        .toList());
+  }
+
+  /// Inscribe o postula a una persona (miembro o visita) a un evento
+  Future<String?> inscribirPersonaEvento(InscripcionEvento inscripcion) async {
+    try {
+      // Si tiene personaId, verificar si ya está inscrita en este evento
+      if (inscripcion.personaId != null && inscripcion.personaId!.isNotEmpty) {
+        final existentes = await _inscripcionesRef(inscripcion.eventoId)
+            .where('personaId', isEqualTo: inscripcion.personaId)
+            .get();
+        if (existentes.docs.isNotEmpty) {
+          return 'Esta persona ya se encuentra inscrita en este evento.';
+        }
+      }
+
+      await _inscripcionesRef(inscripcion.eventoId).add(inscripcion.toMap());
+      await recalcularTotalesEvento(inscripcion.eventoId);
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  /// Actualiza el estado de postulación/confirmación y/o pago de una persona
+  Future<void> actualizarEstadoInscripcion(
+    String eventoId,
+    String inscripcionId,
+    String nuevoEstado, {
+    String? nuevoEstadoPago,
+    double? montoAbonado,
+    String? notas,
+  }) async {
+    final Map<String, dynamic> updates = {'estado': nuevoEstado};
+
+    if (nuevoEstado == EstadoInscripcion.confirmado) {
+      updates['fechaConfirmacion'] = DateTime.now();
+    }
+    if (nuevoEstadoPago != null) {
+      updates['estadoPago'] = nuevoEstadoPago;
+    }
+    if (montoAbonado != null) {
+      updates['montoAbonado'] = montoAbonado;
+    }
+    if (notas != null) {
+      updates['notas'] = notas;
+    }
+
+    await _inscripcionesRef(eventoId).doc(inscripcionId).update(updates);
+    await recalcularTotalesEvento(eventoId);
+  }
+
+  /// Marca el check-in presencial el día del evento
+  Future<void> registrarCheckIn(String eventoId, String inscripcionId) async {
+    await _inscripcionesRef(eventoId).doc(inscripcionId).update({
+      'estado': EstadoInscripcion.asistio,
+      'fechaCheckIn': DateTime.now(),
+    });
+    await recalcularTotalesEvento(eventoId);
+  }
+
+  /// Elimina una inscripción de un evento (o cuando se descarta)
+  Future<void> eliminarInscripcion(String eventoId, String inscripcionId) async {
+    await _inscripcionesRef(eventoId).doc(inscripcionId).delete();
+    await recalcularTotalesEvento(eventoId);
+  }
+
+  /// Recalcula los contadores consolidados del evento para consultas ultrarrápidas
+  Future<void> recalcularTotalesEvento(String eventoId) async {
+    try {
+      final snapshot = await _inscripcionesRef(eventoId).get();
+      int totalInscritos = snapshot.docs.length;
+      int totalConfirmados = 0;
+      int totalPagados = 0;
+      double recaudacionTotal = 0.0;
+
+      for (final doc in snapshot.docs) {
+        final data = doc.data() as Map<String, dynamic>;
+        final estado = data['estado'] as String? ?? '';
+        final estadoPago = data['estadoPago'] as String? ?? '';
+        final monto = (data['montoAbonado'] as num?)?.toDouble() ?? 0.0;
+
+        if (estado == EstadoInscripcion.confirmado ||
+            estado == EstadoInscripcion.asistio) {
+          totalConfirmados++;
+        }
+        if (estadoPago == EstadoPago.pagado) {
+          totalPagados++;
+        }
+        recaudacionTotal += monto;
+      }
+
+      await _eventosRef.doc(eventoId).update({
+        'totalInscritos': totalInscritos,
+        'totalConfirmados': totalConfirmados,
+        'totalPagados': totalPagados,
+        'recaudacionTotal': recaudacionTotal,
+      });
+    } catch (_) {
+      // Ignora errores si el evento fue eliminado concurrentemente
+    }
+  }
+
 }

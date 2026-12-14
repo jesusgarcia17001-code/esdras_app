@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../models/red_model.dart';
 import '../models/miembro_model.dart';
+import '../models/asistencia_model.dart';
+import 'asistencias/formulario_reporte_screen.dart';
 import '../services/firestore_service.dart';
 import '../theme/app_theme.dart';
 
@@ -160,10 +162,12 @@ class _RedesScreenState extends State<RedesScreen> {
                                   color: AppColors.error))),
                     ],
                     onSelected: (v) {
-                      if (v == 'editar')
+                      if (v == 'editar') {
                         _abrirFormulario(context, red: r);
-                      if (v == 'eliminar')
+                      }
+                      if (v == 'eliminar') {
                         _confirmarEliminar(r);
+                      }
                     },
                   ),
                 ],
@@ -260,6 +264,36 @@ class _RedesScreenState extends State<RedesScreen> {
                   ),
                 ],
               ),
+              const SizedBox(height: 16),
+              // Botón rápido de toma de asistencia para esta red
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF6B5EFF),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  icon: const Icon(Icons.playlist_add_check_rounded, size: 20),
+                  label: Text('Tomar Asistencia • ${r.nombre}',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  onPressed: () {
+                    Navigator.pop(context);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => FormularioReporteScreen(
+                          redPreseleccionada: r,
+                          tipoReunionInicial: r.tipo == 'Niños' ? TipoReunion.sinaiKids : null,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 16),
+              _tarjetaPrevisionActividades(r),
               const SizedBox(height: 24),
               _seccion('LÍDERES DE LA RED'),
               if (r.lideresNombres.isEmpty)
@@ -268,14 +302,145 @@ class _RedesScreenState extends State<RedesScreen> {
                 ...r.lideresNombres.map((n) =>
                     _chipPersona(n, Icons.star)),
               const SizedBox(height: 20),
-              _seccion('MIEMBROS'),
+              _seccion('MIEMBROS DE LA RED (${r.miembrosNombres.length})'),
               if (r.miembrosNombres.isEmpty)
-                _sinDatos('Sin miembros asignados')
+                _sinDatos('Sin miembros asignados a esta red')
               else
                 ...r.miembrosNombres.map((n) =>
                     _chipPersona(n, Icons.person_outline)),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _tarjetaPrevisionActividades(Red r) {
+    return StreamBuilder<List<ReporteReunion>>(
+      stream: _service.getReportesReuniones(),
+      builder: (context, snapshot) {
+        final todos = snapshot.data ?? [];
+        // Filtrar reportes que pertenecen a esta red o tipo
+        final reportesRed = todos.where((rep) =>
+            (rep.redId != null && rep.redId == r.id) ||
+            (rep.redNombre != null && rep.redNombre == r.nombre) ||
+            (r.tipo == 'Niños' && rep.tipo == TipoReunion.sinaiKids) ||
+            (r.tipo == 'Jóvenes' && rep.tipo == TipoReunion.redJovenes) ||
+            (r.tipo == 'Hombres' && rep.tipo == TipoReunion.redHombres) ||
+            (r.tipo == 'Mujeres' && rep.tipo == TipoReunion.redMujeres)).toList();
+
+        final totalReuniones = reportesRed.length;
+        int sumaAsistentes = 0;
+        int sumaVisitas = 0;
+        for (final rep in reportesRed) {
+          sumaAsistentes += rep.totalAsistentes;
+          sumaVisitas += rep.totalVisitantes;
+        }
+
+        final double promedioAsistencia = totalReuniones > 0 ? (sumaAsistentes / totalReuniones) : r.miembrosIds.length.toDouble();
+        final double promedioVisitas = totalReuniones > 0 ? (sumaVisitas / totalReuniones) : 0.0;
+        final int previsionSugerida = (promedioAsistencia * 1.15).ceil();
+
+        return Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: AppColors.fondoTarjeta,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFFFBBF24).withValues(alpha: 0.35)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFBBF24).withValues(alpha: 0.2),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(Icons.analytics_outlined, color: Color(0xFFFBBF24), size: 18),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          r.tipo == 'Niños' ? 'PREVISIÓN SINAÍ KIDS' : 'PREVISIÓN PARA ACTIVIDADES',
+                          style: const TextStyle(
+                            color: Color(0xFFFBBF24),
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 0.8,
+                          ),
+                        ),
+                        const Text(
+                          'Cálculo de porciones, comida y aforo',
+                          style: TextStyle(color: AppColors.textoTerciario, fontSize: 10),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  _statPrevision('Inscritos', '${r.miembrosIds.length}'),
+                  const SizedBox(width: 8),
+                  _statPrevision('Prom. Asistencia', promedioAsistencia.toStringAsFixed(0)),
+                  const SizedBox(width: 8),
+                  _statPrevision('Visitas Prom.', promedioVisitas.toStringAsFixed(1)),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.fondoInput,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.restaurant_outlined, color: Color(0xFF34D399), size: 16),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        totalReuniones > 0
+                            ? 'Sugerencia para comida: ~$previsionSugerida porciones (promedio $promedioAsistencia + margen).'
+                            : 'Base estimada para eventos: ~${r.miembrosIds.isNotEmpty ? (r.miembrosIds.length * 1.1).ceil() : 20} porciones.',
+                        style: const TextStyle(color: AppColors.textoPrimario, fontSize: 11),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _statPrevision(String label, String valor) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+        decoration: BoxDecoration(
+          color: AppColors.fondoInput,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Column(
+          children: [
+            Text(valor,
+                style: const TextStyle(
+                    color: AppColors.textoPrimario, fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 2),
+            Text(label,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: AppColors.textoSecundario, fontSize: 9)),
+          ],
         ),
       ),
     );
@@ -381,6 +546,7 @@ class _RedesScreenState extends State<RedesScreen> {
           } else {
             await _service.actualizarRed(red.id!, r);
           }
+          if (!context.mounted) return;
           Navigator.pop(context);
         },
       ),
@@ -836,7 +1002,7 @@ class _FormularioRedState extends State<FormularioRed> {
       miembrosIds: _miembros.map((m) => m.id!).toList(),
       miembrosNombres:
           _miembros.map((m) => m.nombreCompleto).toList(),
-      fechaCreacion: DateTime.now(),
+      fechaCreacion: widget.red?.fechaCreacion ?? DateTime.now(),
     );
     await widget.onGuardar(red);
     setState(() => _cargando = false);

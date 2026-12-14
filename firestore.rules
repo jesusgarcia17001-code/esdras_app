@@ -1,0 +1,1231 @@
+rules_version = '2';
+
+// ============================================================================
+// Assumed Data Model - Iglesia Sinai (Esdra App)
+// ============================================================================
+//
+// Root Collections:
+//
+// 1. /usuarios/{userId}
+//    Document ID: Firebase Auth UID
+//    Fields:
+//      - uid: string (required, 1..128 chars, immutable) - Firebase Auth UID
+//      - nombreCompleto: string (required, 1..100 chars) - Nombre del usuario
+//      - email: string (required, 1..100 chars, email format) - Correo electrónico
+//      - fotoUrl: string (optional, URL format, <= 1000 chars) - URL de foto de perfil
+//      - rol: string (required, <= 50 chars) - Rol global o descriptivo
+//      - iglesiaId: string (optional, <= 128 chars) - ID de la iglesia vinculada
+//      - iglesiaNombre: string (optional, <= 100 chars) - Nombre de la iglesia
+//      - fechaRegistro: timestamp (required, immutable) - Fecha de creación del perfil
+//
+// 2. /codigos_invitacion/{codigoId} (y /iglesias/{iglesiaId}/codigos/{codigoId})
+//    Document ID: Firestore auto-id o código alfanumérico
+//    Fields:
+//      - id: string (optional, <= 128 chars)
+//      - codigo: string (required, 3..20 chars) - Código alfanumérico en mayúsculas
+//      - iglesiaId: string (optional/required, <= 128 chars) - ID de la iglesia
+//      - rolId: string (required, <= 128 chars) - ID del rol a otorgar
+//      - rolNombre: string (required, <= 100 chars) - Nombre del rol
+//      - creadoPor: string (required, <= 128 chars) - UID del creador
+//      - creadoPorNombre: string (optional, <= 100 chars) - Nombre del creador
+//      - fechaCreacion: timestamp (required) - Fecha de emisión
+//      - fechaExpiracion: timestamp (required) - Fecha límite de vigencia
+//      - limiteUsos: int (required, > 0) - Cantidad máxima de canjes
+//      - usosActuales: int (required, >= 0) - Cantidad de veces usado
+//      - activo: bool (required) - Estado del cupón de invitación
+//      - usuarios: list (optional, max 1000 items) - Registro de canjes
+//
+// Church Tree: /iglesias/{iglesiaId}
+//    Document ID: Firestore auto-id o slug de la iglesia
+//    Fields:
+//      - id: string (required, <= 128 chars, immutable)
+//      - nombre: string (required, 1..100 chars)
+//      - ciudad: string (required, 1..100 chars)
+//      - pais: string (required, 1..100 chars)
+//      - codigoInvitacion: string (required, <= 20 chars)
+//      - adminId: string (required, <= 128 chars, immutable) - UID del Pastor/SuperAdmin fundador
+//      - fechaCreacion: timestamp (required, immutable)
+//      - totalMiembros: int (optional, >= 0)
+//
+// Subcollections under /iglesias/{iglesiaId}:
+//
+// 3. /usuarios/{usuarioId} (Donde usuarioId == Firebase Auth UID)
+//    Fields:
+//      - uid: string (required, 1..128 chars, immutable) - UID de Firebase Auth
+//      - nombreCompleto: string (required, 1..100 chars)
+//      - email: string (required, 1..100 chars, email format)
+//      - fotoUrl: string (optional, URL format, <= 1000 chars)
+//      - rolId: string (required, <= 128 chars)
+//      - rolNombre: string (required, <= 100 chars)
+//      - permisos: list<string> (required, max 50 items) - Lista de permisos asignados
+//      - nivelRol: int (required, values: 1, 2, 3, 4, 5, 99)
+//          1: SuperAdmin / Pastor Principal
+//          2: Pastor Asociado
+//          3: Líder Principal / Admin
+//          4: Líder de Línea
+//          5: Líder de Célula
+//          99: Creyente / Alumno
+//      - iglesiaId: string (required, <= 128 chars, immutable)
+//      - fechaIngreso: timestamp (required, immutable)
+//      - miembroId: string (optional, <= 128 chars) - Enlace con ficha de miembro
+//
+// 4. /roles/{rolId}
+//    Fields:
+//      - nombre: string (required, 1..100 chars)
+//      - descripcion: string (required, <= 500 chars)
+//      - permisos: list<string> (required, max 50 items)
+//      - nivel: int (required, 1..99)
+//      - esEditable: bool (required)
+//      - fechaCreacion: timestamp (required, immutable)
+//
+// 5. /miembros/{miembroId}
+//    Fields:
+//      - nombreCompleto: string (required, 1..100 chars)
+//      - cedula: string (optional, <= 30 chars) - Cédula / Documento de identidad
+//      - email: string (optional, <= 100 chars, email format o vacío)
+//      - telefono: string (optional, <= 30 chars)
+//      - direccion: string (optional, <= 200 chars)
+//      - fotoUrl: string (optional, URL format, <= 1000 chars)
+//      - fechaNacimiento: timestamp (optional)
+//      - genero: string (optional, <= 20 chars)
+//      - estadoCivil: string (optional, <= 30 chars)
+//      - bautizado: bool (optional)
+//      - redesIds: list<string> (optional, max 50 items)
+//      - redesNombres: list<string> (optional, max 50 items)
+//      - red: string (optional, <= 100 chars, compatibilidad heredada)
+//      - ministerios: list<string> (optional, max 50 items)
+//      - rolIglesia: string (optional, <= 100 chars)
+//      - trabaja: bool (optional)
+//      - profesion: string (optional, <= 100 chars)
+//      - lugarTrabajo: string (optional, <= 100 chars)
+//      - estado: string (optional, 'Activo' o 'Inactivo')
+//      - fechaIngreso: timestamp (required)
+//      - grupoId: string (optional, <= 128 chars)
+//      - grupoNombre: string (optional, <= 100 chars)
+//      - liderAsignadoId: string (optional, <= 128 chars)
+//      - liderAsignadoNombre: string (optional, <= 100 chars)
+//      - notas: string (optional, <= 2000 chars) - Acompañamiento pastoral confidencial (solo Nivel <= 2)
+//      - esLider: bool (optional)
+//      - rolLider: string (optional, <= 100 chars)
+//      - fechaRegistro: timestamp (required, immutable)
+//      - usuarioUid: string (optional, <= 128 chars) - UID de Firebase Auth si tiene app
+//      - rolId: string (optional, <= 128 chars)
+//      - rolNombre: string (optional, <= 100 chars)
+//      - nivelRol: int (optional, values: 1, 2, 3, 4, 5, 99)
+//      - estadoIntegracion: string (optional, <= 50 chars) - (solo Nivel <= 2)
+//      - ultimoEditorNombre: string (optional, <= 100 chars)
+//      - ultimoEditorId: string (optional, <= 128 chars)
+//      - fechaUltimaModificacion: timestamp (optional)
+//
+// 6. /grupos/{grupoId} (Células "Sinaí en Casa")
+//    Fields:
+//      - nombre: string (required, 1..100 chars)
+//      - direccion: string (required, <= 200 chars)
+//      - latitud: float/number (optional, -90..90)
+//      - longitud: float/number (optional, -180..180)
+//      - hora: string (required, <= 50 chars)
+//      - estado: string (required, 'Activo' o 'Inactivo')
+//      - redId: string (optional, <= 128 chars)
+//      - redNombre: string (optional, <= 100 chars)
+//      - lideresLineaIds: list<string> (required, max 50 items)
+//      - lideresLineaNombres: list<string> (optional, max 50 items)
+//      - lideresCedulaIds: list<string> (required, max 50 items)
+//      - lideresCedulaNombres: list<string> (optional, max 50 items)
+//      - miembrosIds: list<string> (required, max 500 items)
+//      - miembrosNombres: list<string> (optional, max 500 items)
+//      - fechaCreacion: timestamp (required, immutable)
+//      - ultimoEditorNombre: string (optional, <= 100 chars)
+//      - ultimoEditorId: string (optional, <= 128 chars)
+//      - fechaUltimaModificacion: timestamp (optional)
+//
+// 7. /redes/{redId} (Redes ministeriales: Jóvenes, Hombres, Mujeres, etc.)
+//    Fields:
+//      - nombre: string (required, 1..100 chars)
+//      - tipo: string (required, <= 50 chars)
+//      - icono: string (required, <= 20 chars)
+//      - lideresIds: list<string> (required, max 50 items)
+//      - lideresNombres: list<string> (optional, max 50 items)
+//      - miembrosIds: list<string> (required, max 1000 items)
+//      - miembrosNombres: list<string> (optional, max 1000 items)
+//      - fechaCreacion: timestamp (required, immutable)
+//
+// 8. /reuniones/{reunionId} y /reportes_reuniones/{reunionId}
+//    Fields:
+//      - tipo: string (required, <= 50 chars)
+//      - subtipoId: string (optional, <= 100 chars)
+//      - titulo: string (required, 1..150 chars)
+//      - fecha: timestamp (required)
+//      - grupoId: string (optional, <= 128 chars)
+//      - grupoNombre: string (optional, <= 100 chars)
+//      - redId: string (optional, <= 128 chars)
+//      - redNombre: string (optional, <= 100 chars)
+//      - liderLineaId: string (optional, <= 128 chars)
+//      - liderLineaNombre: string (optional, <= 100 chars)
+//      - creadoPorId: string (required, <= 128 chars, immutable)
+//      - creadoPorNombre: string (optional, <= 100 chars)
+//      - responsableId: string (optional, <= 128 chars)
+//      - estado: string (required) - 'borrador', 'pendiente_linea', 'enviado_a_linea',
+//                                   'verificado_linea', 'verificado_por_linea',
+//                                   'aprobado_pastoral', 'observado'
+//      - asistencias: list<map> (required, max 1000 items)
+//      - totalPresentes: int (required, >= 0)
+//      - totalAusentes: int (required, >= 0)
+//      - totalVisitantes: int (optional, >= 0)
+//      - notasVisitantes: string (optional, <= 1000 chars)
+//      - observaciones: string (optional, <= 1000 chars)
+//      - verificadoPorId: string (optional, <= 128 chars)
+//      - verificadoPorNombre: string (optional, <= 100 chars)
+//      - fechaVerificacion: timestamp (optional)
+//      - aprobadoPorId: string (optional, <= 128 chars)
+//      - aprobadoPorNombre: string (optional, <= 100 chars)
+//      - fechaAprobacion: timestamp (optional)
+//      - notaRevision: string (optional, <= 1000 chars)
+//      - fechaCreacion: timestamp (required, immutable)
+//      - fechaUltimaModificacion: timestamp (optional)
+//
+// 9. /reuniones/{reunionId}/asistencias/{personaId} y /asistencias_miembros/{asistenciaId}
+//    Fields:
+//      - id: string (optional, <= 200 chars)
+//      - miembroId: string (required, <= 128 chars)
+//      - reporteId: string (required, <= 128 chars)
+//      - tipoReunion: string (required, <= 50 chars)
+//      - fecha: timestamp (required)
+//      - estado: string (required, 'presente', 'ausente', 'justificado')
+//      - grupoId: string (optional, <= 128 chars)
+//      - grupoNombre: string (optional, <= 100 chars)
+//
+// 10. /academia/{nivelId} (Niveles I al IV)
+//    Fields:
+//      - nombre: string (required, 1..100 chars)
+//      - descripcion: string (optional, <= 500 chars)
+//      - profesoresIds: list<string> (required, max 50 items)
+//      - profesoresNombres: list<string> (optional, max 50 items)
+//      - alumnosIds: list<string> (required, max 500 items)
+//      - alumnosNombres: list<string> (optional, max 500 items)
+//      - fechaCreacion: timestamp (required, immutable)
+//      - numeroNivel: int (required, 1..4, immutable)
+//      - notaMinimaAprobatoria: float/number (optional, 0..20)
+//      - porcentajeAsistenciaMinimo: int (optional, 0..100)
+//      - estado: string (optional, 'activo', 'cerrado', 'graduado')
+//
+// 11. /academia/{nivelId}/sesiones/{sesionId}
+//    Fields:
+//      - nivelId: string (required, <= 128 chars)
+//      - nivelNombre: string (optional, <= 100 chars)
+//      - fecha: timestamp (required)
+//      - tema: string (required, <= 200 chars)
+//      - presentesIds: list<string> (required, max 500 items)
+//      - presentesNombres: list<string> (optional, max 500 items)
+//      - ausentesIds: list<string> (required, max 500 items)
+//      - ausentesNombres: list<string> (optional, max 500 items)
+//
+// 12. /academia/{nivelId}/evaluaciones/{evaluacionId}
+//    Fields:
+//      - nivelId: string (required, <= 128 chars)
+//      - titulo: string (required, 1..150 chars)
+//      - descripcion: string (optional, <= 1000 chars)
+//      - tipo: string (required, 'examen', 'tarea', 'taller', 'exposicion', 'proyecto')
+//      - fechaEntrega: timestamp (required)
+//      - ponderacionPuntos: float/number (optional, 0..20)
+//      - notaMinima: float/number (optional, 0..20)
+//      - creadoPorId: string (optional, <= 128 chars)
+//      - creadoPorNombre: string (optional, <= 100 chars)
+//      - fechaCreacion: timestamp (required, immutable)
+//
+// 13. /academia/{nivelId}/evaluaciones/{evaluacionId}/calificaciones/{alumnoId}
+//    Fields:
+//      - evaluacionId: string (required, <= 128 chars)
+//      - nivelId: string (required, <= 128 chars)
+//      - alumnoId: string (required, <= 128 chars)
+//      - alumnoNombre: string (required, <= 100 chars)
+//      - nota: float/number (required, 0..20) - Escala vigesimal
+//      - observaciones: string (optional, <= 500 chars)
+//      - fechaCalificacion: timestamp (required)
+//      - calificadoPorId: string (optional, <= 128 chars)
+//      - calificadoPorNombre: string (optional, <= 100 chars)
+//
+// 14. /academia_avances/{avanceId} (Histórico inmutable)
+//    Fields:
+//      - alumnoId: string (required, <= 128 chars)
+//      - alumnoNombre: string (required, <= 100 chars)
+//      - nivelOrigenId: string (required, <= 128 chars)
+//      - nivelOrigenNombre: string (required, <= 100 chars)
+//      - nivelDestinoId: string (optional, <= 128 chars)
+//      - nivelDestinoNombre: string (optional, <= 100 chars)
+//      - promedioFinal: float/number (required, 0..20)
+//      - porcentajeAsistencia: float/number (required, 0..100)
+//      - aprobado: bool (required)
+//      - fechaPromocion: timestamp (required)
+//      - promovidoPorId: string (optional, <= 128 chars)
+//      - promovidoPorNombre: string (optional, <= 100 chars)
+//      - notas: string (optional, <= 1000 chars)
+//
+// 15. /solicitudes_eliminacion/{solicitudId}
+//    Fields:
+//      - tipoElemento: string (required, 'miembro' o 'grupo')
+//      - elementoId: string (required, <= 128 chars)
+//      - elementoNombre: string (required, <= 100 chars)
+//      - elementoDetalle: string (optional, <= 100 chars)
+//      - solicitanteId: string (required, <= 128 chars, immutable)
+//      - solicitanteNombre: string (required, <= 100 chars)
+//      - solicitanteRol: string (required, <= 100 chars)
+//      - motivo: string (required, 5..500 chars, immutable) - Justificación obligatoria
+//      - estado: string (required, 'pendiente', 'aprobada', 'rechazada')
+//      - fechaSolicitud: timestamp (required, immutable)
+//      - resolutorId: string (optional, <= 128 chars)
+//      - resolutorNombre: string (optional, <= 100 chars)
+//      - fechaResolucion: timestamp (optional)
+//      - motivoRechazo: string (optional, <= 500 chars)
+//
+// 16. /eventos/{eventoId}
+//    Fields:
+//      - id: string (optional, <= 128 chars)
+//      - iglesiaId: string (required, <= 128 chars, immutable)
+//      - titulo: string (required, 1..150 chars)
+//      - descripcion: string (optional, <= 1000 chars)
+//      - tipo: string (required, in ['encuentro', 'conferencia', 'retiro', 'campamento', 'taller', 'actividad_abierta', 'otro'])
+//      - modalidad: string (required, in ['postulacion_celular', 'abierta'])
+//      - estado: string (required, in ['borrador', 'publicado', 'en_curso', 'finalizado', 'cancelado'])
+//      - fechaInicio: timestamp (required)
+//      - fechaFin: timestamp (optional)
+//      - fechaLimiteInscripcion: timestamp (optional)
+//      - lugar: string (optional, <= 200 chars)
+//      - aforoMaximo: int (optional, >= 0)
+//      - costo: number (optional, >= 0.0)
+//      - lideresEncargadosIds: list<string> (optional, max 50 items)
+//      - lideresEncargadosNombres: list<string> (optional, max 50 items)
+//      - redesObjetivoIds: list<string> (optional, max 50 items)
+//      - creadoPorId: string (optional, <= 128 chars)
+//      - fechaCreacion: timestamp (required, immutable)
+//      - totalInscritos: int (optional, >= 0)
+//      - totalConfirmados: int (optional, >= 0)
+//      - totalPagados: int (optional, >= 0)
+//      - recaudacionTotal: number (optional, >= 0.0)
+//
+// 17. /eventos/{eventoId}/inscripciones/{inscripcionId}
+//    Fields:
+//      - id: string (optional, <= 128 chars)
+//      - eventoId: string (required, <= 128 chars, immutable)
+//      - iglesiaId: string (required, <= 128 chars, immutable)
+//      - personaId: string (optional, <= 128 chars)
+//      - nombreCompleto: string (required, 1..100 chars)
+//      - cedula: string (optional, <= 30 chars)
+//      - telefono: string (optional, <= 30 chars)
+//      - esInvitadoExterno: bool (optional)
+//      - grupoId: string (optional, <= 128 chars)
+//      - grupoNombre: string (optional, <= 100 chars)
+//      - redId: string (optional, <= 128 chars)
+//      - redNombre: string (optional, <= 100 chars)
+//      - liderResponsableId: string (optional, <= 128 chars)
+//      - liderResponsableNombre: string (optional, <= 100 chars)
+//      - estado: string (required, in ['postulado', 'confirmado', 'no_va', 'asistio'])
+//      - estadoPago: string (required, in ['gratuito', 'pendiente', 'abono', 'pagado'])
+//      - montoAbonado: number (optional, >= 0.0)
+//      - notas: string (optional, <= 1000 chars)
+//      - fechaInscripcion: timestamp (required, immutable)
+//      - fechaConfirmacion: timestamp (optional)
+//      - fechaCheckIn: timestamp (optional)
+//      - registradoPorUid: string (optional, <= 128 chars)
+//
+// ============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ------------------------------------------------------------------------
+    // Helper Functions
+    // ------------------------------------------------------------------------
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && ('uid' in resource.data) && request.auth.uid == resource.data.uid;
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() > 0 &&
+             email.size() <= 100 &&
+             email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+             url.size() <= 1000 &&
+             (url.matches('^https?://.*') || url == '');
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // ------------------------------------------------------------------------
+    // Church Hierarchy & RBAC Helpers
+    // ------------------------------------------------------------------------
+
+    function isMemberOfIglesia(iglesiaId) {
+      return isAuthenticated() &&
+             exists(/databases/$(database)/documents/iglesias/$(iglesiaId)/usuarios/$(request.auth.uid));
+    }
+
+    function getUsuarioIglesia(iglesiaId) {
+      return get(/databases/$(database)/documents/iglesias/$(iglesiaId)/usuarios/$(request.auth.uid)).data;
+    }
+
+    function getUserLevel(iglesiaId) {
+      return isMemberOfIglesia(iglesiaId) && ('nivelRol' in getUsuarioIglesia(iglesiaId))
+        ? getUsuarioIglesia(iglesiaId).nivelRol
+        : 999;
+    }
+
+    function getUsuarioMiembroId(iglesiaId) {
+      return isMemberOfIglesia(iglesiaId) && ('miembroId' in getUsuarioIglesia(iglesiaId))
+        ? getUsuarioIglesia(iglesiaId).miembroId
+        : '';
+    }
+
+    function hasPermission(iglesiaId, perm) {
+      return isMemberOfIglesia(iglesiaId) &&
+             ('permisos' in getUsuarioIglesia(iglesiaId)) &&
+             getUsuarioIglesia(iglesiaId).permisos.hasAny(['control_total', perm]);
+    }
+
+    // Nivel 1: SuperAdmin / Pastor Principal, Nivel 2: Pastor Asociado
+    function isPastorOrSuperAdmin(iglesiaId) {
+      return isMemberOfIglesia(iglesiaId) &&
+             (getUserLevel(iglesiaId) <= 2 || hasPermission(iglesiaId, 'control_total'));
+    }
+
+    // Nivel <= 3: Administradores y Líderes Principales
+    function isLeaderOrAdmin(iglesiaId) {
+      return isMemberOfIglesia(iglesiaId) &&
+             (getUserLevel(iglesiaId) <= 3 || hasPermission(iglesiaId, 'control_total'));
+    }
+
+    // Nivel <= 4: Líderes de Línea y superiores
+    function isLineLeaderOrAbove(iglesiaId) {
+      return isMemberOfIglesia(iglesiaId) &&
+             (getUserLevel(iglesiaId) <= 4 || hasPermission(iglesiaId, 'control_total'));
+    }
+
+    // Nivel <= 5: Líderes de Célula y superiores
+    function isCellLeaderOrAbove(iglesiaId) {
+      return isMemberOfIglesia(iglesiaId) &&
+             (getUserLevel(iglesiaId) <= 5 || hasPermission(iglesiaId, 'control_total'));
+    }
+
+    // Verificación de fundador de la iglesia durante el setup inicial
+    function isChurchFounder(iglesiaId) {
+      return isAuthenticated() &&
+             exists(/databases/$(database)/documents/iglesias/$(iglesiaId)) &&
+             ('adminId' in get(/databases/$(database)/documents/iglesias/$(iglesiaId)).data) &&
+             get(/databases/$(database)/documents/iglesias/$(iglesiaId)).data.adminId == request.auth.uid;
+    }
+
+    // Verificación de si el usuario es profesor asignado en el nivel académico correspondiente
+    function isTeacherInLevel(iglesiaId, nivelId) {
+      return isMemberOfIglesia(iglesiaId) &&
+             exists(/databases/$(database)/documents/iglesias/$(iglesiaId)/academia/$(nivelId)) &&
+             ('profesoresIds' in get(/databases/$(database)/documents/iglesias/$(iglesiaId)/academia/$(nivelId)).data) &&
+             request.auth.uid in get(/databases/$(database)/documents/iglesias/$(iglesiaId)/academia/$(nivelId)).data.profesoresIds;
+    }
+
+    // Permisos y roles para gestión de eventos
+    function canEditEvents(iglesiaId) {
+      return isLeaderOrAdmin(iglesiaId) || hasPermission(iglesiaId, 'editar_eventos');
+    }
+
+    function isEventOpen(iglesiaId, eventoId) {
+      return exists(/databases/$(database)/documents/iglesias/$(iglesiaId)/eventos/$(eventoId)) &&
+             ('modalidad' in get(/databases/$(database)/documents/iglesias/$(iglesiaId)/eventos/$(eventoId)).data) &&
+             get(/databases/$(database)/documents/iglesias/$(iglesiaId)/eventos/$(eventoId)).data.modalidad == 'abierta';
+    }
+
+    function isEventEncargado(iglesiaId, eventoId) {
+      return isMemberOfIglesia(iglesiaId) &&
+             exists(/databases/$(database)/documents/iglesias/$(iglesiaId)/eventos/$(eventoId)) &&
+             ('lideresEncargadosIds' in get(/databases/$(database)/documents/iglesias/$(iglesiaId)/eventos/$(eventoId)).data) &&
+             request.auth.uid in get(/databases/$(database)/documents/iglesias/$(iglesiaId)/eventos/$(eventoId)).data.lideresEncargadosIds;
+    }
+
+    // ------------------------------------------------------------------------
+    // Domain Validators (Validator Function Pattern)
+    // ------------------------------------------------------------------------
+
+    function isValidUsuario(data) {
+      return data.keys().hasOnly(['uid', 'nombreCompleto', 'email', 'fotoUrl', 'rol', 'iglesiaId', 'iglesiaNombre', 'fechaRegistro']) &&
+             data.keys().hasAll(['uid', 'nombreCompleto', 'email', 'rol', 'fechaRegistro']) &&
+             data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 &&
+             data.nombreCompleto is string && data.nombreCompleto.size() <= 100 &&
+             data.email is string && isValidEmail(data.email) &&
+             (!('fotoUrl' in data) || data.fotoUrl == null || isValidUrl(data.fotoUrl)) &&
+             data.rol is string && data.rol.size() <= 50 &&
+             (!('iglesiaId' in data) || data.iglesiaId == null || (data.iglesiaId is string && data.iglesiaId.size() <= 128)) &&
+             (!('iglesiaNombre' in data) || data.iglesiaNombre == null || (data.iglesiaNombre is string && data.iglesiaNombre.size() <= 100)) &&
+             data.fechaRegistro is timestamp;
+    }
+
+    function isValidIglesia(data) {
+      return data.keys().hasOnly(['id', 'nombre', 'ciudad', 'pais', 'codigoInvitacion', 'adminId', 'fechaCreacion', 'totalMiembros']) &&
+             data.keys().hasAll(['id', 'nombre', 'ciudad', 'pais', 'codigoInvitacion', 'adminId', 'fechaCreacion']) &&
+             data.id is string && data.id.size() <= 128 &&
+             data.nombre is string && data.nombre.size() > 0 && data.nombre.size() <= 100 &&
+             data.ciudad is string && data.ciudad.size() <= 100 &&
+             data.pais is string && data.pais.size() <= 100 &&
+             data.codigoInvitacion is string && data.codigoInvitacion.size() <= 20 &&
+             data.adminId is string && data.adminId.size() <= 128 &&
+             data.fechaCreacion is timestamp &&
+             (!('totalMiembros' in data) || (data.totalMiembros is int && data.totalMiembros >= 0));
+    }
+
+    function isValidCodigoInvitacion(data) {
+      return data.keys().hasOnly(['id', 'codigo', 'iglesiaId', 'rolId', 'rolNombre', 'creadoPor', 'creadoPorNombre', 'fechaCreacion', 'fechaExpiracion', 'limiteUsos', 'usosActuales', 'activo', 'usuarios']) &&
+             data.keys().hasAll(['codigo', 'rolId', 'rolNombre', 'creadoPor', 'fechaCreacion', 'fechaExpiracion', 'limiteUsos', 'usosActuales', 'activo']) &&
+             data.codigo is string && data.codigo.size() >= 3 && data.codigo.size() <= 20 &&
+             data.rolId is string && data.rolId.size() <= 128 &&
+             data.rolNombre is string && data.rolNombre.size() <= 100 &&
+             data.creadoPor is string && data.creadoPor.size() <= 128 &&
+             (!('creadoPorNombre' in data) || (data.creadoPorNombre is string && data.creadoPorNombre.size() <= 100)) &&
+             (!('iglesiaId' in data) || (data.iglesiaId is string && data.iglesiaId.size() <= 128)) &&
+             data.fechaCreacion is timestamp &&
+             data.fechaExpiracion is timestamp &&
+             data.limiteUsos is int && data.limiteUsos > 0 &&
+             data.usosActuales is int && data.usosActuales >= 0 &&
+             data.activo is bool &&
+             (!('usuarios' in data) || (data.usuarios is list && data.usuarios.size() <= 1000));
+    }
+
+    function isValidUsuarioIglesia(data) {
+      return data.keys().hasOnly(['uid', 'nombreCompleto', 'email', 'fotoUrl', 'rolId', 'rolNombre', 'permisos', 'nivelRol', 'iglesiaId', 'fechaIngreso', 'miembroId']) &&
+             data.keys().hasAll(['uid', 'nombreCompleto', 'email', 'rolId', 'rolNombre', 'permisos', 'nivelRol', 'iglesiaId', 'fechaIngreso']) &&
+             data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 &&
+             data.nombreCompleto is string && data.nombreCompleto.size() <= 100 &&
+             data.email is string && isValidEmail(data.email) &&
+             (!('fotoUrl' in data) || data.fotoUrl == null || isValidUrl(data.fotoUrl)) &&
+             data.rolId is string && data.rolId.size() <= 128 &&
+             data.rolNombre is string && data.rolNombre.size() <= 100 &&
+             data.permisos is list && data.permisos.size() <= 50 &&
+             data.nivelRol is int && (data.nivelRol in [1, 2, 3, 4, 5, 99]) &&
+             data.iglesiaId is string && data.iglesiaId.size() <= 128 &&
+             data.fechaIngreso is timestamp &&
+             (!('miembroId' in data) || data.miembroId == null || (data.miembroId is string && data.miembroId.size() <= 128));
+    }
+
+    function isValidRol(data) {
+      return data.keys().hasOnly(['nombre', 'descripcion', 'permisos', 'nivel', 'esEditable', 'fechaCreacion']) &&
+             data.keys().hasAll(['nombre', 'descripcion', 'permisos', 'nivel', 'esEditable', 'fechaCreacion']) &&
+             data.nombre is string && data.nombre.size() > 0 && data.nombre.size() <= 100 &&
+             data.descripcion is string && data.descripcion.size() <= 500 &&
+             data.permisos is list && data.permisos.size() <= 50 &&
+             data.nivel is int && data.nivel >= 1 && data.nivel <= 99 &&
+             data.esEditable is bool &&
+             data.fechaCreacion is timestamp;
+    }
+
+    function isValidMiembro(data) {
+      return data.keys().hasOnly(['nombreCompleto', 'cedula', 'email', 'telefono', 'direccion', 'fotoUrl', 'fechaNacimiento', 'genero', 'estadoCivil', 'bautizado', 'redesIds', 'redesNombres', 'red', 'ministerios', 'rolIglesia', 'trabaja', 'profesion', 'lugarTrabajo', 'estado', 'fechaIngreso', 'grupoId', 'grupoNombre', 'liderAsignadoId', 'liderAsignadoNombre', 'notas', 'esLider', 'rolLider', 'fechaRegistro', 'usuarioUid', 'rolId', 'rolNombre', 'nivelRol', 'estadoIntegracion', 'ultimoEditorNombre', 'ultimoEditorId', 'fechaUltimaModificacion']) &&
+             data.keys().hasAll(['nombreCompleto', 'fechaIngreso', 'fechaRegistro']) &&
+             data.nombreCompleto is string && data.nombreCompleto.size() > 0 && data.nombreCompleto.size() <= 100 &&
+             (!('cedula' in data) || (data.cedula is string && data.cedula.size() <= 30)) &&
+             (!('email' in data) || data.email == '' || isValidEmail(data.email)) &&
+             (!('telefono' in data) || (data.telefono is string && data.telefono.size() <= 30)) &&
+             (!('direccion' in data) || (data.direccion is string && data.direccion.size() <= 200)) &&
+             (!('fotoUrl' in data) || data.fotoUrl == null || isValidUrl(data.fotoUrl)) &&
+             (!('fechaNacimiento' in data) || data.fechaNacimiento == null || data.fechaNacimiento is timestamp) &&
+             (!('genero' in data) || (data.genero is string && data.genero.size() <= 20)) &&
+             (!('estadoCivil' in data) || (data.estadoCivil is string && data.estadoCivil.size() <= 30)) &&
+             (!('bautizado' in data) || data.bautizado is bool) &&
+             (!('redesIds' in data) || (data.redesIds is list && data.redesIds.size() <= 50)) &&
+             (!('redesNombres' in data) || (data.redesNombres is list && data.redesNombres.size() <= 50)) &&
+             (!('red' in data) || (data.red is string && data.red.size() <= 100)) &&
+             (!('ministerios' in data) || (data.ministerios is list && data.ministerios.size() <= 50)) &&
+             (!('rolIglesia' in data) || (data.rolIglesia is string && data.rolIglesia.size() <= 100)) &&
+             (!('trabaja' in data) || data.trabaja is bool) &&
+             (!('profesion' in data) || (data.profesion is string && data.profesion.size() <= 100)) &&
+             (!('lugarTrabajo' in data) || (data.lugarTrabajo is string && data.lugarTrabajo.size() <= 100)) &&
+             (!('estado' in data) || (data.estado is string && data.estado in ['Activo', 'Inactivo'])) &&
+             data.fechaIngreso is timestamp &&
+             (!('grupoId' in data) || data.grupoId == null || (data.grupoId is string && data.grupoId.size() <= 128)) &&
+             (!('grupoNombre' in data) || data.grupoNombre == null || (data.grupoNombre is string && data.grupoNombre.size() <= 100)) &&
+             (!('liderAsignadoId' in data) || data.liderAsignadoId == null || (data.liderAsignadoId is string && data.liderAsignadoId.size() <= 128)) &&
+             (!('liderAsignadoNombre' in data) || data.liderAsignadoNombre == null || (data.liderAsignadoNombre is string && data.liderAsignadoNombre.size() <= 100)) &&
+             (!('notas' in data) || (data.notas is string && data.notas.size() <= 2000)) &&
+             (!('esLider' in data) || data.esLider is bool) &&
+             (!('rolLider' in data) || (data.rolLider is string && data.rolLider.size() <= 100)) &&
+             data.fechaRegistro is timestamp &&
+             (!('usuarioUid' in data) || data.usuarioUid == null || (data.usuarioUid is string && data.usuarioUid.size() <= 128)) &&
+             (!('rolId' in data) || data.rolId == null || (data.rolId is string && data.rolId.size() <= 128)) &&
+             (!('rolNombre' in data) || data.rolNombre == null || (data.rolNombre is string && data.rolNombre.size() <= 100)) &&
+             (!('nivelRol' in data) || data.nivelRol == null || (data.nivelRol is int && data.nivelRol in [1, 2, 3, 4, 5, 99])) &&
+             (!('estadoIntegracion' in data) || data.estadoIntegracion == null || (data.estadoIntegracion is string && data.estadoIntegracion.size() <= 50)) &&
+             (!('ultimoEditorNombre' in data) || data.ultimoEditorNombre == null || (data.ultimoEditorNombre is string && data.ultimoEditorNombre.size() <= 100)) &&
+             (!('ultimoEditorId' in data) || data.ultimoEditorId == null || (data.ultimoEditorId is string && data.ultimoEditorId.size() <= 128)) &&
+             (!('fechaUltimaModificacion' in data) || data.fechaUltimaModificacion == null || data.fechaUltimaModificacion is timestamp);
+    }
+
+    function isValidGrupo(data) {
+      return data.keys().hasOnly(['nombre', 'direccion', 'latitud', 'longitud', 'hora', 'estado', 'redId', 'redNombre', 'lideresLineaIds', 'lideresLineaNombres', 'lideresCedulaIds', 'lideresCedulaNombres', 'miembrosIds', 'miembrosNombres', 'fechaCreacion', 'ultimoEditorNombre', 'ultimoEditorId', 'fechaUltimaModificacion']) &&
+             data.keys().hasAll(['nombre', 'direccion', 'hora', 'estado', 'lideresLineaIds', 'lideresCedulaIds', 'miembrosIds', 'fechaCreacion']) &&
+             data.nombre is string && data.nombre.size() > 0 && data.nombre.size() <= 100 &&
+             data.direccion is string && data.direccion.size() <= 200 &&
+             (!('latitud' in data) || data.latitud == null || (data.latitud is number && data.latitud >= -90.0 && data.latitud <= 90.0)) &&
+             (!('longitud' in data) || data.longitud == null || (data.longitud is number && data.longitud >= -180.0 && data.longitud <= 180.0)) &&
+             data.hora is string && data.hora.size() <= 50 &&
+             data.estado is string && data.estado in ['Activo', 'Inactivo'] &&
+             (!('redId' in data) || data.redId == null || (data.redId is string && data.redId.size() <= 128)) &&
+             (!('redNombre' in data) || data.redNombre == null || (data.redNombre is string && data.redNombre.size() <= 100)) &&
+             data.lideresLineaIds is list && data.lideresLineaIds.size() <= 50 &&
+             (!('lideresLineaNombres' in data) || (data.lideresLineaNombres is list && data.lideresLineaNombres.size() <= 50)) &&
+             data.lideresCedulaIds is list && data.lideresCedulaIds.size() <= 50 &&
+             (!('lideresCedulaNombres' in data) || (data.lideresCedulaNombres is list && data.lideresCedulaNombres.size() <= 50)) &&
+             data.miembrosIds is list && data.miembrosIds.size() <= 500 &&
+             (!('miembrosNombres' in data) || (data.miembrosNombres is list && data.miembrosNombres.size() <= 500)) &&
+             data.fechaCreacion is timestamp &&
+             (!('ultimoEditorNombre' in data) || data.ultimoEditorNombre == null || (data.ultimoEditorNombre is string && data.ultimoEditorNombre.size() <= 100)) &&
+             (!('ultimoEditorId' in data) || data.ultimoEditorId == null || (data.ultimoEditorId is string && data.ultimoEditorId.size() <= 128)) &&
+             (!('fechaUltimaModificacion' in data) || data.fechaUltimaModificacion == null || data.fechaUltimaModificacion is timestamp);
+    }
+
+    function isValidRed(data) {
+      return data.keys().hasOnly(['nombre', 'tipo', 'icono', 'lideresIds', 'lideresNombres', 'miembrosIds', 'miembrosNombres', 'fechaCreacion']) &&
+             data.keys().hasAll(['nombre', 'tipo', 'icono', 'lideresIds', 'miembrosIds', 'fechaCreacion']) &&
+             data.nombre is string && data.nombre.size() > 0 && data.nombre.size() <= 100 &&
+             data.tipo is string && data.tipo.size() <= 50 &&
+             data.icono is string && data.icono.size() <= 20 &&
+             data.lideresIds is list && data.lideresIds.size() <= 50 &&
+             (!('lideresNombres' in data) || (data.lideresNombres is list && data.lideresNombres.size() <= 50)) &&
+             data.miembrosIds is list && data.miembrosIds.size() <= 1000 &&
+             (!('miembrosNombres' in data) || (data.miembrosNombres is list && data.miembrosNombres.size() <= 1000)) &&
+             data.fechaCreacion is timestamp;
+    }
+
+    function isValidReporteReunion(data) {
+      return data.keys().hasOnly(['tipo', 'subtipoId', 'titulo', 'fecha', 'grupoId', 'grupoNombre', 'redId', 'redNombre', 'liderLineaId', 'liderLineaNombre', 'creadoPorId', 'creadoPorNombre', 'responsableId', 'estado', 'asistencias', 'totalPresentes', 'totalAusentes', 'totalVisitantes', 'notasVisitantes', 'observaciones', 'verificadoPorId', 'verificadoPorNombre', 'fechaVerificacion', 'aprobadoPorId', 'aprobadoPorNombre', 'fechaAprobacion', 'notaRevision', 'fechaCreacion', 'fechaUltimaModificacion']) &&
+             data.keys().hasAll(['tipo', 'titulo', 'fecha', 'creadoPorId', 'estado', 'asistencias', 'totalPresentes', 'totalAusentes', 'fechaCreacion']) &&
+             data.tipo is string && data.tipo.size() <= 50 &&
+             (!('subtipoId' in data) || data.subtipoId == null || (data.subtipoId is string && data.subtipoId.size() <= 100)) &&
+             data.titulo is string && data.titulo.size() > 0 && data.titulo.size() <= 150 &&
+             data.fecha is timestamp &&
+             (!('grupoId' in data) || data.grupoId == null || (data.grupoId is string && data.grupoId.size() <= 128)) &&
+             (!('grupoNombre' in data) || data.grupoNombre == null || (data.grupoNombre is string && data.grupoNombre.size() <= 100)) &&
+             (!('redId' in data) || data.redId == null || (data.redId is string && data.redId.size() <= 128)) &&
+             (!('redNombre' in data) || data.redNombre == null || (data.redNombre is string && data.redNombre.size() <= 100)) &&
+             (!('liderLineaId' in data) || data.liderLineaId == null || (data.liderLineaId is string && data.liderLineaId.size() <= 128)) &&
+             (!('liderLineaNombre' in data) || data.liderLineaNombre == null || (data.liderLineaNombre is string && data.liderLineaNombre.size() <= 100)) &&
+             data.creadoPorId is string && data.creadoPorId.size() <= 128 &&
+             (!('creadoPorNombre' in data) || (data.creadoPorNombre is string && data.creadoPorNombre.size() <= 100)) &&
+             (!('responsableId' in data) || data.responsableId == null || (data.responsableId is string && data.responsableId.size() <= 128)) &&
+             data.estado is string && data.estado in ['borrador', 'pendiente_linea', 'enviado_a_linea', 'verificado_linea', 'verificado_por_linea', 'aprobado_pastoral', 'observado'] &&
+             data.asistencias is list && data.asistencias.size() <= 1000 &&
+             data.totalPresentes is int && data.totalPresentes >= 0 &&
+             data.totalAusentes is int && data.totalAusentes >= 0 &&
+             (!('totalVisitantes' in data) || (data.totalVisitantes is int && data.totalVisitantes >= 0)) &&
+             (!('notasVisitantes' in data) || data.notasVisitantes == null || (data.notasVisitantes is string && data.notasVisitantes.size() <= 1000)) &&
+             (!('observaciones' in data) || data.observaciones == null || (data.observaciones is string && data.observaciones.size() <= 1000)) &&
+             (!('verificadoPorId' in data) || data.verificadoPorId == null || (data.verificadoPorId is string && data.verificadoPorId.size() <= 128)) &&
+             (!('verificadoPorNombre' in data) || data.verificadoPorNombre == null || (data.verificadoPorNombre is string && data.verificadoPorNombre.size() <= 100)) &&
+             (!('fechaVerificacion' in data) || data.fechaVerificacion == null || data.fechaVerificacion is timestamp) &&
+             (!('aprobadoPorId' in data) || data.aprobadoPorId == null || (data.aprobadoPorId is string && data.aprobadoPorId.size() <= 128)) &&
+             (!('aprobadoPorNombre' in data) || data.aprobadoPorNombre == null || (data.aprobadoPorNombre is string && data.aprobadoPorNombre.size() <= 100)) &&
+             (!('fechaAprobacion' in data) || data.fechaAprobacion == null || data.fechaAprobacion is timestamp) &&
+             (!('notaRevision' in data) || data.notaRevision == null || (data.notaRevision is string && data.notaRevision.size() <= 1000)) &&
+             data.fechaCreacion is timestamp &&
+             (!('fechaUltimaModificacion' in data) || data.fechaUltimaModificacion == null || data.fechaUltimaModificacion is timestamp);
+    }
+
+    function isValidAsistenciaPersona(data) {
+      return data.keys().hasOnly(['id', 'miembroId', 'reporteId', 'tipoReunion', 'fecha', 'estado', 'grupoId', 'grupoNombre']) &&
+             data.keys().hasAll(['miembroId', 'reporteId', 'tipoReunion', 'fecha', 'estado']) &&
+             (!('id' in data) || (data.id is string && data.id.size() <= 200)) &&
+             data.miembroId is string && data.miembroId.size() <= 128 &&
+             data.reporteId is string && data.reporteId.size() <= 128 &&
+             data.tipoReunion is string && data.tipoReunion.size() <= 50 &&
+             data.fecha is timestamp &&
+             data.estado is string && data.estado in ['presente', 'ausente', 'justificado'] &&
+             (!('grupoId' in data) || data.grupoId == null || (data.grupoId is string && data.grupoId.size() <= 128)) &&
+             (!('grupoNombre' in data) || data.grupoNombre == null || (data.grupoNombre is string && data.grupoNombre.size() <= 100));
+    }
+
+    function isValidNivelAcademia(data) {
+      return data.keys().hasOnly(['nombre', 'descripcion', 'profesoresIds', 'profesoresNombres', 'alumnosIds', 'alumnosNombres', 'fechaCreacion', 'numeroNivel', 'notaMinimaAprobatoria', 'porcentajeAsistenciaMinimo', 'estado']) &&
+             data.keys().hasAll(['nombre', 'profesoresIds', 'alumnosIds', 'fechaCreacion', 'numeroNivel']) &&
+             data.nombre is string && data.nombre.size() > 0 && data.nombre.size() <= 100 &&
+             (!('descripcion' in data) || (data.descripcion is string && data.descripcion.size() <= 500)) &&
+             data.profesoresIds is list && data.profesoresIds.size() <= 50 &&
+             (!('profesoresNombres' in data) || (data.profesoresNombres is list && data.profesoresNombres.size() <= 50)) &&
+             data.alumnosIds is list && data.alumnosIds.size() <= 500 &&
+             (!('alumnosNombres' in data) || (data.alumnosNombres is list && data.alumnosNombres.size() <= 500)) &&
+             data.fechaCreacion is timestamp &&
+             data.numeroNivel is int && data.numeroNivel >= 1 && data.numeroNivel <= 4 &&
+             (!('notaMinimaAprobatoria' in data) || (data.notaMinimaAprobatoria is number && data.notaMinimaAprobatoria >= 0.0 && data.notaMinimaAprobatoria <= 20.0)) &&
+             (!('porcentajeAsistenciaMinimo' in data) || (data.porcentajeAsistenciaMinimo is int && data.porcentajeAsistenciaMinimo >= 0 && data.porcentajeAsistenciaMinimo <= 100)) &&
+             (!('estado' in data) || (data.estado is string && data.estado in ['activo', 'cerrado', 'graduado']));
+    }
+
+    function isValidSesionAcademia(data) {
+      return data.keys().hasOnly(['nivelId', 'nivelNombre', 'fecha', 'tema', 'presentesIds', 'presentesNombres', 'ausentesIds', 'ausentesNombres']) &&
+             data.keys().hasAll(['nivelId', 'fecha', 'tema', 'presentesIds', 'ausentesIds']) &&
+             data.nivelId is string && data.nivelId.size() <= 128 &&
+             (!('nivelNombre' in data) || (data.nivelNombre is string && data.nivelNombre.size() <= 100)) &&
+             data.fecha is timestamp &&
+             data.tema is string && data.tema.size() <= 200 &&
+             data.presentesIds is list && data.presentesIds.size() <= 500 &&
+             (!('presentesNombres' in data) || (data.presentesNombres is list && data.presentesNombres.size() <= 500)) &&
+             data.ausentesIds is list && data.ausentesIds.size() <= 500 &&
+             (!('ausentesNombres' in data) || (data.ausentesNombres is list && data.ausentesNombres.size() <= 500));
+    }
+
+    function isValidEvaluacionAcademia(data) {
+      return data.keys().hasOnly(['nivelId', 'titulo', 'descripcion', 'tipo', 'fechaEntrega', 'ponderacionPuntos', 'notaMinima', 'creadoPorId', 'creadoPorNombre', 'fechaCreacion']) &&
+             data.keys().hasAll(['nivelId', 'titulo', 'tipo', 'fechaEntrega', 'fechaCreacion']) &&
+             data.nivelId is string && data.nivelId.size() <= 128 &&
+             data.titulo is string && data.titulo.size() > 0 && data.titulo.size() <= 150 &&
+             (!('descripcion' in data) || (data.descripcion is string && data.descripcion.size() <= 1000)) &&
+             data.tipo is string && data.tipo in ['examen', 'tarea', 'taller', 'exposicion', 'proyecto'] &&
+             data.fechaEntrega is timestamp &&
+             (!('ponderacionPuntos' in data) || (data.ponderacionPuntos is number && data.ponderacionPuntos >= 0.0 && data.ponderacionPuntos <= 20.0)) &&
+             (!('notaMinima' in data) || (data.notaMinima is number && data.notaMinima >= 0.0 && data.notaMinima <= 20.0)) &&
+             (!('creadoPorId' in data) || data.creadoPorId == null || (data.creadoPorId is string && data.creadoPorId.size() <= 128)) &&
+             (!('creadoPorNombre' in data) || data.creadoPorNombre == null || (data.creadoPorNombre is string && data.creadoPorNombre.size() <= 100)) &&
+             data.fechaCreacion is timestamp;
+    }
+
+    function isValidCalificacion(data) {
+      return data.keys().hasOnly(['evaluacionId', 'nivelId', 'alumnoId', 'alumnoNombre', 'nota', 'observaciones', 'fechaCalificacion', 'calificadoPorId', 'calificadoPorNombre']) &&
+             data.keys().hasAll(['evaluacionId', 'nivelId', 'alumnoId', 'alumnoNombre', 'nota', 'fechaCalificacion']) &&
+             data.evaluacionId is string && data.evaluacionId.size() <= 128 &&
+             data.nivelId is string && data.nivelId.size() <= 128 &&
+             data.alumnoId is string && data.alumnoId.size() <= 128 &&
+             data.alumnoNombre is string && data.alumnoNombre.size() <= 100 &&
+             data.nota is number && data.nota >= 0.0 && data.nota <= 20.0 &&
+             (!('observaciones' in data) || (data.observaciones is string && data.observaciones.size() <= 500)) &&
+             data.fechaCalificacion is timestamp &&
+             (!('calificadoPorId' in data) || data.calificadoPorId == null || (data.calificadoPorId is string && data.calificadoPorId.size() <= 128)) &&
+             (!('calificadoPorNombre' in data) || data.calificadoPorNombre == null || (data.calificadoPorNombre is string && data.calificadoPorNombre.size() <= 100));
+    }
+
+    function isValidAvance(data) {
+      return data.keys().hasOnly(['alumnoId', 'alumnoNombre', 'nivelOrigenId', 'nivelOrigenNombre', 'nivelDestinoId', 'nivelDestinoNombre', 'promedioFinal', 'porcentajeAsistencia', 'aprobado', 'fechaPromocion', 'promovidoPorId', 'promovidoPorNombre', 'notas']) &&
+             data.keys().hasAll(['alumnoId', 'alumnoNombre', 'nivelOrigenId', 'nivelOrigenNombre', 'promedioFinal', 'porcentajeAsistencia', 'aprobado', 'fechaPromocion']) &&
+             data.alumnoId is string && data.alumnoId.size() <= 128 &&
+             data.alumnoNombre is string && data.alumnoNombre.size() <= 100 &&
+             data.nivelOrigenId is string && data.nivelOrigenId.size() <= 128 &&
+             data.nivelOrigenNombre is string && data.nivelOrigenNombre.size() <= 100 &&
+             (!('nivelDestinoId' in data) || data.nivelDestinoId == null || (data.nivelDestinoId is string && data.nivelDestinoId.size() <= 128)) &&
+             (!('nivelDestinoNombre' in data) || data.nivelDestinoNombre == null || (data.nivelDestinoNombre is string && data.nivelDestinoNombre.size() <= 100)) &&
+             data.promedioFinal is number && data.promedioFinal >= 0.0 && data.promedioFinal <= 20.0 &&
+             data.porcentajeAsistencia is number && data.porcentajeAsistencia >= 0.0 && data.porcentajeAsistencia <= 100.0 &&
+             data.aprobado is bool &&
+             data.fechaPromocion is timestamp &&
+             (!('promovidoPorId' in data) || data.promovidoPorId == null || (data.promovidoPorId is string && data.promovidoPorId.size() <= 128)) &&
+             (!('promovidoPorNombre' in data) || data.promovidoPorNombre == null || (data.promovidoPorNombre is string && data.promovidoPorNombre.size() <= 100)) &&
+             (!('notas' in data) || (data.notas is string && data.notas.size() <= 1000));
+    }
+
+    function isValidSolicitudEliminacion(data) {
+      return data.keys().hasOnly(['tipoElemento', 'elementoId', 'elementoNombre', 'elementoDetalle', 'solicitanteId', 'solicitanteNombre', 'solicitanteRol', 'motivo', 'estado', 'fechaSolicitud', 'resolutorId', 'resolutorNombre', 'fechaResolucion', 'motivoRechazo']) &&
+             data.keys().hasAll(['tipoElemento', 'elementoId', 'elementoNombre', 'solicitanteId', 'solicitanteNombre', 'solicitanteRol', 'motivo', 'estado', 'fechaSolicitud']) &&
+             data.tipoElemento is string && data.tipoElemento in ['miembro', 'grupo'] &&
+             data.elementoId is string && data.elementoId.size() <= 128 &&
+             data.elementoNombre is string && data.elementoNombre.size() <= 100 &&
+             (!('elementoDetalle' in data) || data.elementoDetalle == null || (data.elementoDetalle is string && data.elementoDetalle.size() <= 100)) &&
+             data.solicitanteId is string && data.solicitanteId.size() <= 128 &&
+             data.solicitanteNombre is string && data.solicitanteNombre.size() <= 100 &&
+             data.solicitanteRol is string && data.solicitanteRol.size() <= 100 &&
+             data.motivo is string && data.motivo.size() >= 5 && data.motivo.size() <= 500 &&
+             data.estado is string && data.estado in ['pendiente', 'aprobada', 'rechazada'] &&
+             data.fechaSolicitud is timestamp &&
+             (!('resolutorId' in data) || data.resolutorId == null || (data.resolutorId is string && data.resolutorId.size() <= 128)) &&
+             (!('resolutorNombre' in data) || data.resolutorNombre == null || (data.resolutorNombre is string && data.resolutorNombre.size() <= 100)) &&
+             (!('fechaResolucion' in data) || data.fechaResolucion == null || data.fechaResolucion is timestamp) &&
+             (!('motivoRechazo' in data) || data.motivoRechazo == null || (data.motivoRechazo is string && data.motivoRechazo.size() <= 500));
+    }
+
+    function isValidSolicitudIngreso(data) {
+      return data.keys().hasOnly(['uid', 'nombre', 'email', 'estado', 'fecha']) &&
+             data.keys().hasAll(['uid', 'nombre', 'email', 'estado', 'fecha']) &&
+             data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 &&
+             data.nombre is string && data.nombre.size() <= 100 &&
+             data.email is string && isValidEmail(data.email) &&
+             data.estado is string && data.estado in ['pendiente', 'aprobada', 'rechazada'] &&
+             data.fecha is timestamp;
+    }
+
+    function isValidEvento(data) {
+      return data.keys().hasOnly(['id', 'iglesiaId', 'titulo', 'descripcion', 'tipo', 'modalidad', 'estado', 'fechaInicio', 'fechaFin', 'fechaLimiteInscripcion', 'lugar', 'aforoMaximo', 'costo', 'lideresEncargadosIds', 'lideresEncargadosNombres', 'redesObjetivoIds', 'creadoPorId', 'fechaCreacion', 'totalInscritos', 'totalConfirmados', 'totalPagados', 'recaudacionTotal']) &&
+             data.keys().hasAll(['iglesiaId', 'titulo', 'tipo', 'modalidad', 'estado', 'fechaInicio', 'fechaCreacion']) &&
+             (!('id' in data) || data.id == null || (data.id is string && data.id.size() <= 128)) &&
+             data.iglesiaId is string && data.iglesiaId.size() <= 128 &&
+             data.titulo is string && data.titulo.size() > 0 && data.titulo.size() <= 150 &&
+             (!('descripcion' in data) || data.descripcion == null || (data.descripcion is string && data.descripcion.size() <= 1000)) &&
+             data.tipo is string && data.tipo in ['encuentro', 'conferencia', 'retiro', 'campamento', 'taller', 'actividad_abierta', 'otro'] &&
+             data.modalidad is string && data.modalidad in ['postulacion_celular', 'abierta'] &&
+             data.estado is string && data.estado in ['borrador', 'publicado', 'en_curso', 'finalizado', 'cancelado'] &&
+             data.fechaInicio is timestamp &&
+             (!('fechaFin' in data) || data.fechaFin == null || data.fechaFin is timestamp) &&
+             (!('fechaLimiteInscripcion' in data) || data.fechaLimiteInscripcion == null || data.fechaLimiteInscripcion is timestamp) &&
+             (!('lugar' in data) || data.lugar == null || (data.lugar is string && data.lugar.size() <= 200)) &&
+             (!('aforoMaximo' in data) || data.aforoMaximo == null || (data.aforoMaximo is int && data.aforoMaximo >= 0)) &&
+             (!('costo' in data) || data.costo == null || (data.costo is number && data.costo >= 0.0)) &&
+             (!('lideresEncargadosIds' in data) || data.lideresEncargadosIds == null || (data.lideresEncargadosIds is list && data.lideresEncargadosIds.size() <= 50)) &&
+             (!('lideresEncargadosNombres' in data) || data.lideresEncargadosNombres == null || (data.lideresEncargadosNombres is list && data.lideresEncargadosNombres.size() <= 50)) &&
+             (!('redesObjetivoIds' in data) || data.redesObjetivoIds == null || (data.redesObjetivoIds is list && data.redesObjetivoIds.size() <= 50)) &&
+             (!('creadoPorId' in data) || data.creadoPorId == null || (data.creadoPorId is string && data.creadoPorId.size() <= 128)) &&
+             data.fechaCreacion is timestamp &&
+             (!('totalInscritos' in data) || data.totalInscritos == null || (data.totalInscritos is int && data.totalInscritos >= 0)) &&
+             (!('totalConfirmados' in data) || data.totalConfirmados == null || (data.totalConfirmados is int && data.totalConfirmados >= 0)) &&
+             (!('totalPagados' in data) || data.totalPagados == null || (data.totalPagados is int && data.totalPagados >= 0)) &&
+             (!('recaudacionTotal' in data) || data.recaudacionTotal == null || (data.recaudacionTotal is number && data.recaudacionTotal >= 0.0));
+    }
+
+    function isValidInscripcionEvento(data) {
+      return data.keys().hasOnly(['id', 'eventoId', 'iglesiaId', 'personaId', 'nombreCompleto', 'cedula', 'telefono', 'esInvitadoExterno', 'grupoId', 'grupoNombre', 'redId', 'redNombre', 'liderResponsableId', 'liderResponsableNombre', 'estado', 'estadoPago', 'montoAbonado', 'notas', 'fechaInscripcion', 'fechaConfirmacion', 'fechaCheckIn', 'registradoPorUid']) &&
+             data.keys().hasAll(['eventoId', 'iglesiaId', 'nombreCompleto', 'estado', 'estadoPago', 'fechaInscripcion']) &&
+             (!('id' in data) || data.id == null || (data.id is string && data.id.size() <= 128)) &&
+             data.eventoId is string && data.eventoId.size() <= 128 &&
+             data.iglesiaId is string && data.iglesiaId.size() <= 128 &&
+             (!('personaId' in data) || data.personaId == null || (data.personaId is string && data.personaId.size() <= 128)) &&
+             data.nombreCompleto is string && data.nombreCompleto.size() > 0 && data.nombreCompleto.size() <= 100 &&
+             (!('cedula' in data) || data.cedula == null || (data.cedula is string && data.cedula.size() <= 30)) &&
+             (!('telefono' in data) || data.telefono == null || (data.telefono is string && data.telefono.size() <= 30)) &&
+             (!('esInvitadoExterno' in data) || data.esInvitadoExterno == null || data.esInvitadoExterno is bool) &&
+             (!('grupoId' in data) || data.grupoId == null || (data.grupoId is string && data.grupoId.size() <= 128)) &&
+             (!('grupoNombre' in data) || data.grupoNombre == null || (data.grupoNombre is string && data.grupoNombre.size() <= 100)) &&
+             (!('redId' in data) || data.redId == null || (data.redId is string && data.redId.size() <= 128)) &&
+             (!('redNombre' in data) || data.redNombre == null || (data.redNombre is string && data.redNombre.size() <= 100)) &&
+             (!('liderResponsableId' in data) || data.liderResponsableId == null || (data.liderResponsableId is string && data.liderResponsableId.size() <= 128)) &&
+             (!('liderResponsableNombre' in data) || data.liderResponsableNombre == null || (data.liderResponsableNombre is string && data.liderResponsableNombre.size() <= 100)) &&
+             data.estado is string && data.estado in ['postulado', 'confirmado', 'no_va', 'asistio'] &&
+             data.estadoPago is string && data.estadoPago in ['gratuito', 'pendiente', 'abono', 'pagado'] &&
+             (!('montoAbonado' in data) || data.montoAbonado == null || (data.montoAbonado is number && data.montoAbonado >= 0.0)) &&
+             (!('notas' in data) || data.notas == null || (data.notas is string && data.notas.size() <= 1000)) &&
+             data.fechaInscripcion is timestamp &&
+             (!('fechaConfirmacion' in data) || data.fechaConfirmacion == null || data.fechaConfirmacion is timestamp) &&
+             (!('fechaCheckIn' in data) || data.fechaCheckIn == null || data.fechaCheckIn is timestamp) &&
+             (!('registradoPorUid' in data) || data.registradoPorUid == null || (data.registradoPorUid is string && data.registradoPorUid.size() <= 128));
+    }
+
+    // ------------------------------------------------------------------------
+    // Colecciones Raíz
+    // ------------------------------------------------------------------------
+
+    // /usuarios/{userId}: Perfil de usuario individual (protección estricta de PII)
+    match /usuarios/{userId} {
+      allow read: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidUsuario(request.resource.data) &&
+                       request.resource.data.uid == userId &&
+                       (request.resource.data.rol in ['liderCedula', 'creyente', 'alumno', 'miembro'] ||
+                        (request.resource.data.iglesiaId != null &&
+                         exists(/databases/$(database)/documents/iglesias/$(request.resource.data.iglesiaId)) &&
+                         get(/databases/$(database)/documents/iglesias/$(request.resource.data.iglesiaId)).data.adminId == request.auth.uid));
+
+      allow update: if isValidUsuario(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['uid', 'fechaRegistro']) &&
+                       ((isOwner(userId) &&
+                         (request.resource.data.rol == resource.data.rol ||
+                          (request.resource.data.iglesiaId != null &&
+                           exists(/databases/$(database)/documents/iglesias/$(request.resource.data.iglesiaId)) &&
+                           get(/databases/$(database)/documents/iglesias/$(request.resource.data.iglesiaId)).data.adminId == request.auth.uid))) ||
+                        (isAuthenticated() &&
+                         resource.data.iglesiaId != null &&
+                         isPastorOrSuperAdmin(resource.data.iglesiaId)));
+
+      allow delete: if false;
+    }
+
+    // /codigos_invitacion/{codigoId}: Códigos de invitación a nivel raíz
+    match /codigos_invitacion/{codigoId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+                       isPastorOrSuperAdmin(request.resource.data.iglesiaId) &&
+                       isValidCodigoInvitacion(request.resource.data);
+
+      allow update: if isAuthenticated() &&
+                       isValidCodigoInvitacion(request.resource.data) &&
+                       ((isPastorOrSuperAdmin(resource.data.iglesiaId)) ||
+                        (resource.data.activo == true &&
+                         request.resource.data.usosActuales == resource.data.usosActuales + 1 &&
+                         areImmutableFieldsUnchanged(['codigo', 'iglesiaId', 'rolId', 'rolNombre', 'creadoPor', 'fechaCreacion', 'fechaExpiracion', 'limiteUsos'])));
+
+      allow delete: if isAuthenticated() && isPastorOrSuperAdmin(resource.data.iglesiaId);
+    }
+
+    // ------------------------------------------------------------------------
+    // Árbol de Iglesia: /iglesias/{iglesiaId}
+    // ------------------------------------------------------------------------
+
+    match /iglesias/{iglesiaId} {
+      allow read: if isAuthenticated();
+
+      allow create: if isAuthenticated() &&
+                       request.resource.data.adminId == request.auth.uid &&
+                       isValidIglesia(request.resource.data);
+
+      allow update: if isAuthenticated() &&
+                       isPastorOrSuperAdmin(iglesiaId) &&
+                       isValidIglesia(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['id', 'adminId', 'fechaCreacion']);
+
+      allow delete: if false;
+
+      // 1. Subcolección /usuarios: Roles asignados dentro de la iglesia
+      match /usuarios/{usuarioId} {
+        allow read: if isMemberOfIglesia(iglesiaId) || isOwner(usuarioId);
+
+        allow create: if isValidUsuarioIglesia(request.resource.data) &&
+                         request.resource.data.uid == usuarioId &&
+                         request.resource.data.iglesiaId == iglesiaId &&
+                         ((isPastorOrSuperAdmin(iglesiaId)) ||
+                          (isChurchFounder(iglesiaId) && usuarioId == request.auth.uid && request.resource.data.nivelRol == 1) ||
+                          (isOwner(usuarioId) && request.resource.data.nivelRol >= 5));
+
+        allow update: if isPastorOrSuperAdmin(iglesiaId) &&
+                         isValidUsuarioIglesia(request.resource.data) &&
+                         areImmutableFieldsUnchanged(['uid', 'iglesiaId', 'fechaIngreso']) &&
+                         (getUserLevel(iglesiaId) == 1 ||
+                          (resource.data.nivelRol > getUserLevel(iglesiaId) && request.resource.data.nivelRol > getUserLevel(iglesiaId)));
+
+        allow delete: if isPastorOrSuperAdmin(iglesiaId) &&
+                         usuarioId != request.auth.uid &&
+                         (getUserLevel(iglesiaId) == 1 || resource.data.nivelRol > getUserLevel(iglesiaId));
+      }
+
+      // 2. Subcolección /roles: Catálogo de roles personalizados
+      match /roles/{rolId} {
+        allow read: if isMemberOfIglesia(iglesiaId) || isChurchFounder(iglesiaId);
+
+        allow create: if (isPastorOrSuperAdmin(iglesiaId) || isChurchFounder(iglesiaId)) &&
+                         isValidRol(request.resource.data);
+
+        allow update: if isPastorOrSuperAdmin(iglesiaId) &&
+                         isValidRol(request.resource.data) &&
+                         resource.data.esEditable == true &&
+                         areImmutableFieldsUnchanged(['fechaCreacion']);
+
+        allow delete: if isPastorOrSuperAdmin(iglesiaId) &&
+                         resource.data.esEditable == true;
+      }
+
+      // 3. Subcolección /miembros: Directorio central de personas
+      match /miembros/{miembroId} {
+        allow read: if isMemberOfIglesia(iglesiaId) &&
+                       (getUserLevel(iglesiaId) <= 5 ||
+                        (('usuarioUid' in resource.data) && resource.data.usuarioUid == request.auth.uid));
+
+        allow create: if (isLeaderOrAdmin(iglesiaId) || isChurchFounder(iglesiaId)) &&
+                         isValidMiembro(request.resource.data) &&
+                         (getUserLevel(iglesiaId) <= 2 || isChurchFounder(iglesiaId) || (!('notas' in request.resource.data) || request.resource.data.notas == ''));
+
+        allow update: if isLeaderOrAdmin(iglesiaId) &&
+                         isValidMiembro(request.resource.data) &&
+                         areImmutableFieldsUnchanged(['fechaRegistro']) &&
+                         (getUserLevel(iglesiaId) <= 2 ||
+                          areImmutableFieldsUnchanged(['notas', 'estadoIntegracion', 'usuarioUid', 'rolId', 'nivelRol']));
+
+        // Líder de línea (Nivel 4) no puede eliminar directamente (debe solicitar)
+        allow delete: if isLeaderOrAdmin(iglesiaId);
+      }
+
+      // 4. Subcolección /grupos: Células / Sinaí en Casa
+      match /grupos/{grupoId} {
+        allow read: if isMemberOfIglesia(iglesiaId);
+
+        allow create: if isLeaderOrAdmin(iglesiaId) &&
+                         isValidGrupo(request.resource.data);
+
+        allow update: if isValidGrupo(request.resource.data) &&
+                         areImmutableFieldsUnchanged(['fechaCreacion']) &&
+                         (isLeaderOrAdmin(iglesiaId) ||
+                          (isCellLeaderOrAbove(iglesiaId) &&
+                           areImmutableFieldsUnchanged(['redId', 'redNombre', 'lideresCedulaIds', 'lideresCedulaNombres', 'lideresLineaIds', 'lideresLineaNombres'])));
+
+        allow delete: if isLeaderOrAdmin(iglesiaId);
+      }
+
+      // 5. Subcolección /redes: Redes ministeriales
+      match /redes/{redId} {
+        allow read: if isMemberOfIglesia(iglesiaId);
+
+        allow create: if isLeaderOrAdmin(iglesiaId) &&
+                         isValidRed(request.resource.data);
+
+        allow update: if isLeaderOrAdmin(iglesiaId) &&
+                         isValidRed(request.resource.data) &&
+                         areImmutableFieldsUnchanged(['fechaCreacion']);
+
+        allow delete: if isLeaderOrAdmin(iglesiaId);
+      }
+
+      // 6. Subcolección /reuniones y /reportes_reuniones: Motor universal de asistencias y reportes
+      match /reuniones/{reunionId} {
+        allow read: if isMemberOfIglesia(iglesiaId) && getUserLevel(iglesiaId) <= 5;
+
+        allow create: if isCellLeaderOrAbove(iglesiaId) &&
+                         isValidReporteReunion(request.resource.data) &&
+                         request.resource.data.creadoPorId == request.auth.uid &&
+                         (getUserLevel(iglesiaId) <= 3 ||
+                          request.resource.data.estado in ['borrador', 'pendiente_linea', 'enviado_a_linea']);
+
+        allow update: if isCellLeaderOrAbove(iglesiaId) &&
+                         isValidReporteReunion(request.resource.data) &&
+                         areImmutableFieldsUnchanged(['creadoPorId', 'fechaCreacion']) &&
+                         ((getUserLevel(iglesiaId) <= 3) ||
+                          (getUserLevel(iglesiaId) == 4 &&
+                           resource.data.estado in ['pendiente_linea', 'enviado_a_linea', 'borrador'] &&
+                           request.resource.data.estado in ['verificado_linea', 'verificado_por_linea', 'observado', 'enviado_a_linea']) ||
+                          (getUserLevel(iglesiaId) == 5 &&
+                           resource.data.creadoPorId == request.auth.uid &&
+                           resource.data.estado in ['borrador', 'pendiente_linea', 'enviado_a_linea', 'observado'] &&
+                           request.resource.data.estado in ['borrador', 'pendiente_linea', 'enviado_a_linea']));
+
+        allow delete: if (isLeaderOrAdmin(iglesiaId)) ||
+                         (isCellLeaderOrAbove(iglesiaId) &&
+                          resource.data.creadoPorId == request.auth.uid &&
+                          resource.data.estado == 'borrador');
+
+        // Subcolección de asistencias anidadas dentro de la reunión
+        match /asistencias/{personaId} {
+          allow read: if isMemberOfIglesia(iglesiaId) &&
+                         (getUserLevel(iglesiaId) <= 5 ||
+                          (('miembroId' in resource.data) &&
+                           (resource.data.miembroId == request.auth.uid ||
+                            (getUsuarioMiembroId(iglesiaId) != '' && resource.data.miembroId == getUsuarioMiembroId(iglesiaId)))));
+
+          allow create, update: if isCellLeaderOrAbove(iglesiaId) &&
+                                   isValidAsistenciaPersona(request.resource.data);
+
+          allow delete: if isLeaderOrAdmin(iglesiaId);
+        }
+      }
+
+      // Alias de colección /reportes_reuniones utilizado en servicios de analítica
+      match /reportes_reuniones/{reunionId} {
+        allow read: if isMemberOfIglesia(iglesiaId) && getUserLevel(iglesiaId) <= 5;
+
+        allow create: if isCellLeaderOrAbove(iglesiaId) &&
+                         isValidReporteReunion(request.resource.data) &&
+                         request.resource.data.creadoPorId == request.auth.uid &&
+                         (getUserLevel(iglesiaId) <= 3 ||
+                          request.resource.data.estado in ['borrador', 'pendiente_linea', 'enviado_a_linea']);
+
+        allow update: if isCellLeaderOrAbove(iglesiaId) &&
+                         isValidReporteReunion(request.resource.data) &&
+                         areImmutableFieldsUnchanged(['creadoPorId', 'fechaCreacion']) &&
+                         ((getUserLevel(iglesiaId) <= 3) ||
+                          (getUserLevel(iglesiaId) == 4 &&
+                           resource.data.estado in ['pendiente_linea', 'enviado_a_linea', 'borrador'] &&
+                           request.resource.data.estado in ['verificado_linea', 'verificado_por_linea', 'observado', 'enviado_a_linea']) ||
+                          (getUserLevel(iglesiaId) == 5 &&
+                           resource.data.creadoPorId == request.auth.uid &&
+                           resource.data.estado in ['borrador', 'pendiente_linea', 'enviado_a_linea', 'observado'] &&
+                           request.resource.data.estado in ['borrador', 'pendiente_linea', 'enviado_a_linea']));
+
+        allow delete: if (isLeaderOrAdmin(iglesiaId)) ||
+                         (isCellLeaderOrAbove(iglesiaId) &&
+                          resource.data.creadoPorId == request.auth.uid &&
+                          resource.data.estado == 'borrador');
+      }
+
+      // Registros indexados individuales de asistencia /asistencias_miembros
+      match /asistencias_miembros/{asistenciaId} {
+        allow read: if isMemberOfIglesia(iglesiaId) &&
+                       (getUserLevel(iglesiaId) <= 5 ||
+                        (('miembroId' in resource.data) &&
+                         (resource.data.miembroId == request.auth.uid ||
+                          (getUsuarioMiembroId(iglesiaId) != '' && resource.data.miembroId == getUsuarioMiembroId(iglesiaId)))));
+
+        allow create, update: if isCellLeaderOrAbove(iglesiaId) &&
+                                 isValidAsistenciaPersona(request.resource.data);
+
+        allow delete: if isLeaderOrAdmin(iglesiaId);
+      }
+
+      // 7. Subcolección /academia: Niveles I al IV
+      match /academia/{nivelId} {
+        allow read: if isMemberOfIglesia(iglesiaId);
+
+        allow create: if isLeaderOrAdmin(iglesiaId) &&
+                         isValidNivelAcademia(request.resource.data);
+
+        allow update: if isValidNivelAcademia(request.resource.data) &&
+                         areImmutableFieldsUnchanged(['fechaCreacion', 'numeroNivel']) &&
+                         (isLeaderOrAdmin(iglesiaId) ||
+                          (isMemberOfIglesia(iglesiaId) &&
+                           ('profesoresIds' in resource.data) &&
+                           request.auth.uid in resource.data.profesoresIds &&
+                           areImmutableFieldsUnchanged(['profesoresIds'])));
+
+        allow delete: if isLeaderOrAdmin(iglesiaId);
+
+        // Subcolección /sesiones
+        match /sesiones/{sesionId} {
+          allow read: if isMemberOfIglesia(iglesiaId);
+
+          allow create, update: if isValidSesionAcademia(request.resource.data) &&
+                                   (isLeaderOrAdmin(iglesiaId) || isTeacherInLevel(iglesiaId, nivelId));
+
+          allow delete: if isLeaderOrAdmin(iglesiaId) || isTeacherInLevel(iglesiaId, nivelId);
+        }
+
+        // Subcolección /evaluaciones
+        match /evaluaciones/{evaluacionId} {
+          allow read: if isMemberOfIglesia(iglesiaId);
+
+          allow create, update: if isValidEvaluacionAcademia(request.resource.data) &&
+                                   (isLeaderOrAdmin(iglesiaId) || isTeacherInLevel(iglesiaId, nivelId));
+
+          allow delete: if isLeaderOrAdmin(iglesiaId) || isTeacherInLevel(iglesiaId, nivelId);
+
+          // Subcolección /calificaciones (escala 0 a 20 pts)
+          match /calificaciones/{alumnoId} {
+            allow read: if isMemberOfIglesia(iglesiaId) &&
+                           (isLeaderOrAdmin(iglesiaId) ||
+                            isTeacherInLevel(iglesiaId, nivelId) ||
+                            alumnoId == request.auth.uid ||
+                            (('alumnoId' in resource.data) &&
+                             (resource.data.alumnoId == request.auth.uid ||
+                              (getUsuarioMiembroId(iglesiaId) != '' && resource.data.alumnoId == getUsuarioMiembroId(iglesiaId)))));
+
+            allow create, update: if isValidCalificacion(request.resource.data) &&
+                                     (isLeaderOrAdmin(iglesiaId) || isTeacherInLevel(iglesiaId, nivelId));
+
+            allow delete: if isLeaderOrAdmin(iglesiaId) || isTeacherInLevel(iglesiaId, nivelId);
+          }
+        }
+      }
+
+      // 8. Subcolección /academia_avances: Histórico inmutable de promociones y graduación
+      match /academia_avances/{avanceId} {
+        allow read: if isMemberOfIglesia(iglesiaId) &&
+                       (isLeaderOrAdmin(iglesiaId) ||
+                        (('alumnoId' in resource.data) &&
+                         (resource.data.alumnoId == request.auth.uid ||
+                          (getUsuarioMiembroId(iglesiaId) != '' && resource.data.alumnoId == getUsuarioMiembroId(iglesiaId)))));
+
+        allow create: if isValidAvance(request.resource.data) &&
+                         (isLeaderOrAdmin(iglesiaId) || hasPermission(iglesiaId, 'editar_academia'));
+
+        allow update, delete: if false; // Inmutable
+      }
+
+      // 9. Subcolección /solicitudes_eliminacion: Solicitudes de eliminación por Líderes de Línea
+      match /solicitudes_eliminacion/{solicitudId} {
+        allow read: if isMemberOfIglesia(iglesiaId) &&
+                       (isLeaderOrAdmin(iglesiaId) ||
+                        (isLineLeaderOrAbove(iglesiaId) &&
+                         ('solicitanteId' in resource.data) &&
+                         resource.data.solicitanteId == request.auth.uid));
+
+        allow create: if isLineLeaderOrAbove(iglesiaId) &&
+                         isValidSolicitudEliminacion(request.resource.data) &&
+                         request.resource.data.solicitanteId == request.auth.uid &&
+                         request.resource.data.estado == 'pendiente' &&
+                         request.resource.data.motivo.size() >= 5;
+
+        // Resolución exclusiva para Nivel <= 3 (SuperAdmin / Pastor / Admin)
+        allow update: if isLeaderOrAdmin(iglesiaId) &&
+                         isValidSolicitudEliminacion(request.resource.data) &&
+                         areImmutableFieldsUnchanged(['tipoElemento', 'elementoId', 'solicitanteId', 'motivo', 'fechaSolicitud']) &&
+                         resource.data.estado == 'pendiente' &&
+                         request.resource.data.estado in ['aprobada', 'rechazada'] &&
+                         request.resource.data.resolutorId == request.auth.uid;
+
+        allow delete: if isPastorOrSuperAdmin(iglesiaId);
+      }
+
+      // 10. Subcolección /codigos: Códigos de invitación asociados a la iglesia
+      match /codigos/{codigoId} {
+        allow read: if isAuthenticated();
+
+        allow create: if isPastorOrSuperAdmin(iglesiaId) &&
+                         isValidCodigoInvitacion(request.resource.data);
+
+        allow update: if isAuthenticated() &&
+                         isValidCodigoInvitacion(request.resource.data) &&
+                         ((isPastorOrSuperAdmin(iglesiaId)) ||
+                          (resource.data.activo == true &&
+                           request.resource.data.usosActuales == resource.data.usosActuales + 1 &&
+                           areImmutableFieldsUnchanged(['codigo', 'rolId', 'rolNombre', 'creadoPor', 'fechaCreacion', 'fechaExpiracion', 'limiteUsos'])));
+
+        allow delete: if isPastorOrSuperAdmin(iglesiaId);
+      }
+
+      // 11. Subcolección /solicitudes: Solicitudes de ingreso a la iglesia
+      match /solicitudes/{solicitudId} {
+        allow read: if isOwner(solicitudId) || isPastorOrSuperAdmin(iglesiaId);
+
+        allow create: if isAuthenticated() &&
+                         isOwner(solicitudId) &&
+                         request.resource.data.uid == request.auth.uid &&
+                         request.resource.data.estado == 'pendiente' &&
+                         isValidSolicitudIngreso(request.resource.data);
+
+        allow update: if isPastorOrSuperAdmin(iglesiaId) &&
+                         isValidSolicitudIngreso(request.resource.data) &&
+                         areImmutableFieldsUnchanged(['uid', 'email', 'fecha']);
+
+        allow delete: if isPastorOrSuperAdmin(iglesiaId) || isOwner(solicitudId);
+      }
+
+      // 12. Subcolección /eventos: Eventos, Encuentros y Retiros
+      match /eventos/{eventoId} {
+        allow read: if isMemberOfIglesia(iglesiaId);
+
+        allow create: if canEditEvents(iglesiaId) &&
+                         request.resource.data.iglesiaId == iglesiaId &&
+                         isValidEvento(request.resource.data);
+
+        allow update: if isValidEvento(request.resource.data) &&
+                         areImmutableFieldsUnchanged(['iglesiaId', 'fechaCreacion']) &&
+                         (canEditEvents(iglesiaId) ||
+                          isEventEncargado(iglesiaId, eventoId) ||
+                          ((isCellLeaderOrAbove(iglesiaId) || isEventOpen(iglesiaId, eventoId)) &&
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['totalInscritos', 'totalConfirmados', 'totalPagados', 'recaudacionTotal'])));
+
+        allow delete: if canEditEvents(iglesiaId);
+
+        // Subcolección /inscripciones: Postulaciones e Inscripciones del Evento
+        match /inscripciones/{inscripcionId} {
+          allow read: if isMemberOfIglesia(iglesiaId);
+
+          allow create: if isMemberOfIglesia(iglesiaId) &&
+                           isValidInscripcionEvento(request.resource.data) &&
+                           request.resource.data.eventoId == eventoId &&
+                           request.resource.data.iglesiaId == iglesiaId &&
+                           (isCellLeaderOrAbove(iglesiaId) ||
+                            isEventOpen(iglesiaId, eventoId) ||
+                            canEditEvents(iglesiaId) ||
+                            isEventEncargado(iglesiaId, eventoId));
+
+          allow update: if isMemberOfIglesia(iglesiaId) &&
+                           isValidInscripcionEvento(request.resource.data) &&
+                           areImmutableFieldsUnchanged(['eventoId', 'iglesiaId', 'fechaInscripcion']) &&
+                           (isCellLeaderOrAbove(iglesiaId) ||
+                            canEditEvents(iglesiaId) ||
+                            isEventEncargado(iglesiaId, eventoId));
+
+          allow delete: if isMemberOfIglesia(iglesiaId) &&
+                           (isCellLeaderOrAbove(iglesiaId) ||
+                            canEditEvents(iglesiaId) ||
+                            isEventEncargado(iglesiaId, eventoId));
+        }
+      }
+    }
+
+    // ------------------------------------------------------------------------
+    // Denegación Global por Defecto
+    // ------------------------------------------------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

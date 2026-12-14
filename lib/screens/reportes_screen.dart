@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
-import '../models/red_model.dart';
 import '../models/grupo_model.dart';
+import '../models/asistencia_model.dart';
+import '../models/miembro_model.dart';
+import 'miembros/perfil_miembro_screen.dart';
+
 import '../services/firestore_service.dart';
 import '../theme/app_theme.dart';
 
@@ -14,6 +17,8 @@ class ReportesScreen extends StatefulWidget {
 
 class _ReportesScreenState extends State<ReportesScreen> {
   final _service = FirestoreService();
+  int _diasPeriodo = 30; // 30 días, 0 = este mes, 90 = 90 días
+
 
   @override
   Widget build(BuildContext context) {
@@ -31,6 +36,10 @@ class _ReportesScreenState extends State<ReportesScreen> {
             _tituloSeccion('RESUMEN GENERAL'),
             const SizedBox(height: 12),
             _resumenGeneral(),
+            const SizedBox(height: 28),
+            _tituloSeccion('CRUCE PASTORAL: SINAÍ EN CASA VS. CULTO DOMINICAL'),
+            const SizedBox(height: 12),
+            _seccionCruceAsistencia(),
             const SizedBox(height: 28),
             _tituloSeccion('MIEMBROS POR RED'),
             const SizedBox(height: 12),
@@ -630,4 +639,434 @@ class _ReportesScreenState extends State<ReportesScreen> {
       ),
     );
   }
+
+  Widget _seccionCruceAsistencia() {
+    final now = DateTime.now();
+    final DateTime desde;
+    if (_diasPeriodo == 0) {
+      desde = DateTime(now.year, now.month, 1);
+    } else {
+      desde = now.subtract(Duration(days: _diasPeriodo));
+    }
+    final hasta = now;
+
+    return StreamBuilder<List<Miembro>>(
+      stream: _service.getMiembros(),
+      builder: (context, snapMiembros) {
+        return StreamBuilder<List<ReporteReunion>>(
+          stream: _service.getReportesReuniones(),
+          builder: (context, snapReportes) {
+            if (!snapMiembros.hasData || !snapReportes.hasData) {
+              return _sinDatos('Calculando analítica cruzada...');
+            }
+
+            final analitica = AnaliticaCruceAsistencia.calcular(
+              miembros: snapMiembros.data!,
+              reportes: snapReportes.data!,
+              desde: desde,
+              hasta: hasta,
+            );
+
+            return Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: AppColors.fondoTarjeta,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppColors.borde),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Selector de Período
+                  Row(
+                    children: [
+                      const Text(
+                        'PERÍODO:',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.textoTerciario,
+                          letterSpacing: 1.1,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _chipPeriodo('30 Días', 30),
+                      const SizedBox(width: 6),
+                      _chipPeriodo('Este Mes', 0),
+                      const SizedBox(width: 6),
+                      _chipPeriodo('90 Días', 90),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Tarjeta KPI Principal de Correlación
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppColors.acento.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: AppColors.acento.withValues(alpha: 0.25),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'Fidelidad Cruzada (Célula ➔ Culto)',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.textoPrimario,
+                              ),
+                            ),
+                            Text(
+                              '${analitica.porcentajeSinaiQueVaACulto.round()}%',
+                              style: const TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.acento,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: LinearProgressIndicator(
+                            value: analitica.porcentajeSinaiQueVaACulto / 100.0,
+                            minHeight: 6,
+                            backgroundColor: AppColors.borde,
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              analitica.porcentajeSinaiQueVaACulto >= 75.0
+                                  ? AppColors.exito
+                                  : analitica.porcentajeSinaiQueVaACulto >= 40.0
+                                      ? AppColors.advertencia
+                                      : AppColors.error,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '${analitica.fielesEnAmbos.length} de ${analitica.fielesEnAmbos.length + analitica.soloEnSinai.length} creyentes que van a célula también asisten al culto dominical.',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: AppColors.textoSecundario,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Cuadrantes Pastorales (2 x 2)
+                  const Text(
+                    'SEGMENTACIÓN NOMINAL DE CREYENTES',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.textoTerciario,
+                      letterSpacing: 1.1,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  GridView.count(
+                    crossAxisCount: 2,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 8,
+                    childAspectRatio: 1.25,
+                    children: [
+                      _cardCuadrante(
+                        titulo: 'Fieles en Ambos',
+                        subtitulo: 'Célula y Culto',
+                        conteo: analitica.fielesEnAmbos.length,
+                        icono: Icons.verified_rounded,
+                        color: AppColors.exito,
+                        onTap: () => _mostrarListaNominalModal(
+                          titulo: 'Creyentes Fieles en Célula y Culto',
+                          personas: analitica.fielesEnAmbos,
+                          color: AppColors.exito,
+                        ),
+                      ),
+                      _cardCuadrante(
+                        titulo: 'Solo en Célula',
+                        subtitulo: 'Ausentes de Culto ⚠️',
+                        conteo: analitica.soloEnSinai.length,
+                        icono: Icons.home_work_rounded,
+                        color: AppColors.advertencia,
+                        onTap: () => _mostrarListaNominalModal(
+                          titulo: 'En Célula pero ausentes del Culto',
+                          personas: analitica.soloEnSinai,
+                          color: AppColors.advertencia,
+                        ),
+                      ),
+                      _cardCuadrante(
+                        titulo: 'Solo en Culto',
+                        subtitulo: 'Sin Célula activa ℹ️',
+                        conteo: analitica.soloEnCulto.length,
+                        icono: Icons.church_rounded,
+                        color: AppColors.info,
+                        onTap: () => _mostrarListaNominalModal(
+                          titulo: 'En Culto sin Célula activa',
+                          personas: analitica.soloEnCulto,
+                          color: AppColors.info,
+                        ),
+                      ),
+                      _cardCuadrante(
+                        titulo: 'Inactivos',
+                        subtitulo: 'Sin registro en período',
+                        conteo: analitica.ausentesEnAmbos.length,
+                        icono: Icons.person_off_rounded,
+                        color: AppColors.textoTerciario,
+                        onTap: () => _mostrarListaNominalModal(
+                          titulo: 'Creyentes Inactivos en el período',
+                          personas: analitica.ausentesEnAmbos,
+                          color: AppColors.textoTerciario,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _chipPeriodo(String label, int dias) {
+    final seleccionado = _diasPeriodo == dias;
+    return GestureDetector(
+      onTap: () => setState(() => _diasPeriodo = dias),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: seleccionado ? AppColors.acento : AppColors.fondoInput,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: seleccionado ? Colors.white : AppColors.textoSecundario,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _cardCuadrante({
+    required String titulo,
+    required String subtitulo,
+    required int conteo,
+    required IconData icono,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: color.withValues(alpha: 0.25)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Icon(icono, color: color, size: 20),
+                Text(
+                  '$conteo',
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                    color: color,
+                  ),
+                ),
+              ],
+            ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  titulo,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.textoPrimario,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  subtitulo,
+                  style: const TextStyle(
+                    fontSize: 10,
+                    color: AppColors.textoSecundario,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _mostrarListaNominalModal({
+    required String titulo,
+    required List<PersonaCruceAsistencia> personas,
+    required Color color,
+  }) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppColors.fondoTarjeta,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: const EdgeInsets.all(20),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.75,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: AppColors.borde,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 12,
+                      backgroundColor: color.withValues(alpha: 0.2),
+                      child: Text('${personas.length}',
+                          style: TextStyle(
+                              color: color,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold)),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        titulo,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.textoPrimario,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Toca a cualquier persona para abrir su expediente y ver su gráfica.',
+                  style: TextStyle(fontSize: 12, color: AppColors.textoSecundario),
+                ),
+                const SizedBox(height: 14),
+                Expanded(
+                  child: personas.isEmpty
+                      ? const Center(
+                          child: Text(
+                            'No hay personas en este cuadrante',
+                            style: TextStyle(
+                              color: AppColors.textoTerciario,
+                              fontSize: 13,
+                            ),
+                          ),
+                        )
+                      : ListView.separated(
+                          itemCount: personas.length,
+                          separatorBuilder: (_, _) => const Divider(
+                            height: 1,
+                            color: AppColors.borde,
+                          ),
+                          itemBuilder: (context, i) {
+                            final p = personas[i];
+                            final m = p.miembro;
+
+                            return ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: CircleAvatar(
+                                backgroundColor: AppColors.fondoInput,
+                                child: Text(
+                                  m.nombreCompleto.isNotEmpty
+                                      ? m.nombreCompleto[0].toUpperCase()
+                                      : '?',
+                                  style: const TextStyle(
+                                    color: AppColors.textoPrimario,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              title: Text(
+                                m.nombreCompleto,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.textoPrimario,
+                                ),
+                              ),
+                              subtitle: Text(
+                                '🏠 ${p.asistenciasSinai} Células • ⛪ ${p.asistenciasCulto} Cultos',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: AppColors.textoSecundario,
+                                ),
+                              ),
+                              trailing: const Icon(
+                                Icons.chevron_right,
+                                color: AppColors.textoTerciario,
+                                size: 18,
+                              ),
+                              onTap: () {
+                                Navigator.pop(ctx);
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        PerfilMiembroScreen(miembro: m),
+                                  ),
+                                );
+                              },
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
 }

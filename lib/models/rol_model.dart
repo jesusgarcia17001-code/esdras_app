@@ -12,6 +12,9 @@ class Permiso {
   static const String verReportes = 'ver_reportes';
   static const String invitarMiembros = 'invitar_miembros';
   static const String cambiarRoles = 'cambiar_roles';
+  static const String vincularCuentas = 'vincular_cuentas';
+  static const String verEventos = 'ver_eventos';
+  static const String editarEventos = 'editar_eventos';
   static const String controlTotal = 'control_total';
 
   static const List<String> todos = [
@@ -28,6 +31,9 @@ class Permiso {
     verReportes,
     invitarMiembros,
     cambiarRoles,
+    vincularCuentas,
+    verEventos,
+    editarEventos,
     controlTotal,
   ];
 
@@ -46,6 +52,9 @@ class Permiso {
       'ver_reportes': 'Ver reportes',
       'invitar_miembros': 'Invitar miembros',
       'cambiar_roles': 'Cambiar roles',
+      'vincular_cuentas': 'Vincular cuentas de app con miembros',
+      'ver_eventos': 'Ver eventos y encuentros',
+      'editar_eventos': 'Crear y editar eventos',
       'control_total': 'Control total',
     };
     return nombres[permiso] ?? permiso;
@@ -129,6 +138,8 @@ class RolPersonalizado {
       Permiso.verRedes,
       Permiso.verReportes,
       Permiso.invitarMiembros,
+      Permiso.verEventos,
+      Permiso.editarEventos,
     ],
     nivel: 3,
     esEditable: true,
@@ -144,6 +155,7 @@ class RolPersonalizado {
       Permiso.editarGrupos,
       Permiso.verAcademia,
       Permiso.verRedes,
+      Permiso.verEventos,
     ],
     nivel: 4,
     esEditable: true,
@@ -157,9 +169,19 @@ class RolPersonalizado {
       Permiso.verMiembros,
       Permiso.verGrupos,
       Permiso.editarGrupos,
+      Permiso.verEventos,
     ],
     nivel: 5,
     esEditable: true,
+    fechaCreacion: DateTime.now(),
+  );
+
+  static RolPersonalizado creyente() => RolPersonalizado(
+    nombre: 'Creyente',
+    descripcion: 'Miembro de la congregación con acceso a su expediente personal',
+    permisos: [],
+    nivel: 6,
+    esEditable: false,
     fechaCreacion: DateTime.now(),
   );
 }

@@ -9,6 +9,7 @@ class UsuarioIglesia {
   final int nivelRol;
   final String iglesiaId;
   final DateTime fechaIngreso;
+  final String? miembroId; // ID del documento Miembro vinculado en iglesias/{id}/miembros
 
   UsuarioIglesia({
     required this.uid,
@@ -21,6 +22,7 @@ class UsuarioIglesia {
     required this.nivelRol,
     required this.iglesiaId,
     required this.fechaIngreso,
+    this.miembroId,
   });
 
   bool tienePermiso(String permiso) =>
@@ -41,6 +43,7 @@ class UsuarioIglesia {
     'nivelRol': nivelRol,
     'iglesiaId': iglesiaId,
     'fechaIngreso': fechaIngreso,
+    'miembroId': miembroId,
   };
 
   factory UsuarioIglesia.fromMap(Map<String, dynamic> m) =>
@@ -55,5 +58,6 @@ class UsuarioIglesia {
       nivelRol: m['nivelRol'] ?? 99,
       iglesiaId: m['iglesiaId'] ?? '',
       fechaIngreso: (m['fechaIngreso'] as dynamic).toDate(),
+      miembroId: m['miembroId'],
     );
 }

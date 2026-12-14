@@ -34,7 +34,7 @@ class _SetupScreenState extends State<SetupScreen> {
           TextButton(
             onPressed: () async {
               await _authService.cerrarSesion();
-              if (!mounted) return;
+              if (!context.mounted) return;
               Navigator.pushAndRemoveUntil(
                   context,
                   MaterialPageRoute(

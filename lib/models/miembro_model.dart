@@ -1,5 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-
 enum RolUsuario {
   superAdmin,
   administrador,
@@ -128,10 +126,20 @@ class Miembro {
   final String? liderAsignadoNombre;
   final String notas;
 
-  // Metadata
+  // Metadatos y Vinculación con Cuenta Digital
   final bool esLider;
   final String rolLider;
   final DateTime fechaRegistro;
+  final String? usuarioUid; // ID de Firebase Auth si tiene cuenta de app vinculada
+  final String? rolId; // ID del rol en la iglesia
+  final String? rolNombre; // Nombre del rol si tiene acceso a la app
+  final int? nivelRol; // Nivel jerárquico de rol (1 a 5)
+  final String? estadoIntegracion; // nuevo_creyente, en_consolidacion, miembro_activo, lider, inactivo
+
+  // Auditoría
+  final String? ultimoEditorNombre;
+  final String? ultimoEditorId;
+  final DateTime? fechaUltimaModificacion;
 
   Miembro({
     this.id,
@@ -162,7 +170,18 @@ class Miembro {
     this.esLider = false,
     this.rolLider = '',
     required this.fechaRegistro,
+    this.usuarioUid,
+    this.rolId,
+    this.rolNombre,
+    this.nivelRol,
+    this.estadoIntegracion,
+    this.ultimoEditorNombre,
+    this.ultimoEditorId,
+    this.fechaUltimaModificacion,
   });
+
+  /// Indica si la persona tiene una cuenta digital activa en la app
+  bool get tieneAccesoApp => usuarioUid != null && usuarioUid!.isNotEmpty;
 
   int get edad {
     if (fechaNacimiento == null) return 0;
@@ -177,6 +196,40 @@ class Miembro {
   }
 
   bool get esMayorDeEdad => edad >= 18;
+
+  /// Días restantes para el próximo cumpleaños:
+  /// 0 = hoy, 1 = mañana, 2 = en 2 días. Null si no tiene fecha.
+  int? get diasParaCumpleanos {
+    if (fechaNacimiento == null) return null;
+    final hoy = DateTime.now();
+    final hoySinHora = DateTime(hoy.year, hoy.month, hoy.day);
+    var cumpleEsteAno =
+        DateTime(hoy.year, fechaNacimiento!.month, fechaNacimiento!.day);
+    if (cumpleEsteAno.isBefore(hoySinHora)) {
+      cumpleEsteAno = DateTime(
+          hoy.year + 1, fechaNacimiento!.month, fechaNacimiento!.day);
+    }
+    return cumpleEsteAno.difference(hoySinHora).inDays;
+  }
+
+  /// Edad que cumple (o cumplió hoy) en este ciclo de cumpleaños
+  int get edadQueCumple {
+    if (fechaNacimiento == null) return 0;
+    final hoy = DateTime.now();
+    final hoySinHora = DateTime(hoy.year, hoy.month, hoy.day);
+    final cumpleEsteAno =
+        DateTime(hoy.year, fechaNacimiento!.month, fechaNacimiento!.day);
+    if (cumpleEsteAno.isBefore(hoySinHora)) {
+      return (hoy.year + 1) - fechaNacimiento!.year;
+    }
+    return hoy.year - fechaNacimiento!.year;
+  }
+
+  /// Indica si cumple años hoy, mañana o en 2 días
+  bool get tieneCumpleanosProximo {
+    final dias = diasParaCumpleanos;
+    return dias != null && dias >= 0 && dias <= 2;
+  }
 
   String get redesTexto =>
       redesNombres.isEmpty ? 'Sin red' : redesNombres.join(', ');
@@ -209,6 +262,14 @@ class Miembro {
     'esLider': esLider,
     'rolLider': rolLider,
     'fechaRegistro': fechaRegistro,
+    'usuarioUid': usuarioUid,
+    'rolId': rolId,
+    'rolNombre': rolNombre,
+    'nivelRol': nivelRol,
+    'estadoIntegracion': estadoIntegracion,
+    'ultimoEditorNombre': ultimoEditorNombre,
+    'ultimoEditorId': ultimoEditorId,
+    'fechaUltimaModificacion': fechaUltimaModificacion,
   };
 
   factory Miembro.fromMap(String id,
@@ -255,5 +316,15 @@ class Miembro {
         fechaRegistro: m['fechaRegistro'] != null
             ? (m['fechaRegistro'] as dynamic).toDate()
             : DateTime.now(),
+        usuarioUid: m['usuarioUid'],
+        rolId: m['rolId'],
+        rolNombre: m['rolNombre'],
+        nivelRol: m['nivelRol'],
+        estadoIntegracion: m['estadoIntegracion'],
+        ultimoEditorNombre: m['ultimoEditorNombre'],
+        ultimoEditorId: m['ultimoEditorId'],
+        fechaUltimaModificacion: m['fechaUltimaModificacion'] != null
+            ? (m['fechaUltimaModificacion'] as dynamic).toDate()
+            : null,
       );
 }

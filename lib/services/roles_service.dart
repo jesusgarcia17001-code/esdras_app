@@ -18,6 +18,7 @@ Future<void> inicializarRoles(String iglesiaId) async {
       RolPersonalizado.liderPrincipal(),
       RolPersonalizado.liderLinea(),
       RolPersonalizado.liderCedula(),
+      RolPersonalizado.creyente(),
     ];
 
     for (final rol in roles) {
@@ -27,6 +28,26 @@ Future<void> inicializarRoles(String iglesiaId) async {
           .collection('roles')
           .add(rol.toMap());
     }
+  }
+
+  /// Asegura que el rol canónico Creyente (Nivel 6) exista en la iglesia
+  Future<void> asegurarRolCreyente(String iglesiaId) async {
+    try {
+      final snap = await _db
+          .collection('iglesias')
+          .doc(iglesiaId)
+          .collection('roles')
+          .where('nivel', isEqualTo: 6)
+          .limit(1)
+          .get();
+      if (snap.docs.isEmpty) {
+        await _db
+            .collection('iglesias')
+            .doc(iglesiaId)
+            .collection('roles')
+            .add(RolPersonalizado.creyente().toMap());
+      }
+    } catch (_) {}
   }
 
   // Obtener todos los roles de la iglesia
@@ -150,6 +171,22 @@ Future<void> inicializarRoles(String iglesiaId) async {
         'permisos': nuevoRol.permisos,
         'nivelRol': nuevoRol.nivel,
       });
+
+      // Sincronización automática con la ficha de Miembro (Directorio Único)
+      if (aQuien.miembroId != null && aQuien.miembroId!.isNotEmpty) {
+        await _db
+            .collection('iglesias')
+            .doc(iglesiaId)
+            .collection('miembros')
+            .doc(aQuien.miembroId!)
+            .update({
+          'rolId': nuevoRol.id ?? '',
+          'rolNombre': nuevoRol.nombre,
+          'nivelRol': nuevoRol.nivel,
+          'esLider': nuevoRol.nivel <= 5,
+        });
+      }
+
       return null;
     } catch (e) {
       return e.toString();
@@ -187,6 +224,8 @@ Future<void> inicializarRoles(String iglesiaId) async {
       return 'Esa persona ya no está en el sistema';
     }
     final nivelObjetivo = docObjetivo.data()?['nivelRol'] ?? 99;
+    final miembroIdVinculado = docObjetivo.data()?['miembroId'];
+
     if (!quienElimina.tienePermiso(Permiso.controlTotal) &&
         nivelObjetivo <= quienElimina.nivelRol) {
       return 'No puedes eliminar a alguien de igual o mayor '
@@ -200,6 +239,23 @@ Future<void> inicializarRoles(String iglesiaId) async {
           .collection('usuarios')
           .doc(usuarioId)
           .delete();
+
+      // Si estaba vinculado a un miembro, desvincularlo sin borrar su ficha de la iglesia
+      if (miembroIdVinculado != null &&
+          miembroIdVinculado.toString().isNotEmpty) {
+        await _db
+            .collection('iglesias')
+            .doc(iglesiaId)
+            .collection('miembros')
+            .doc(miembroIdVinculado.toString())
+            .update({
+          'usuarioUid': null,
+          'rolId': null,
+          'rolNombre': null,
+          'nivelRol': null,
+        });
+      }
+
       // Le revoca el acceso también en su perfil raíz, para que
       // la próxima vez que abra la app vuelva a la pantalla de
       // configuración en vez de entrar a esta iglesia.
@@ -213,7 +269,7 @@ Future<void> inicializarRoles(String iglesiaId) async {
     }
   }
 
-  // Agregar usuario a la iglesia
+  // Agregar usuario a la iglesia (garantizando el Directorio Único de Miembros)
   Future<void> agregarUsuarioIglesia({
     required String iglesiaId,
     required String usuarioId,
@@ -222,6 +278,67 @@ Future<void> inicializarRoles(String iglesiaId) async {
     String? fotoUrl,
     required RolPersonalizado rol,
   }) async {
+    // 1. Buscar si ya existe una ficha de miembro con este email para enlazarla
+    String? miembroId;
+    if (email.trim().isNotEmpty) {
+      final miembroExistente = await _db
+          .collection('iglesias')
+          .doc(iglesiaId)
+          .collection('miembros')
+          .where('email', isEqualTo: email.trim().toLowerCase())
+          .limit(1)
+          .get();
+
+      if (miembroExistente.docs.isNotEmpty) {
+        miembroId = miembroExistente.docs.first.id;
+        await _db
+            .collection('iglesias')
+            .doc(iglesiaId)
+            .collection('miembros')
+            .doc(miembroId)
+            .update({
+          'usuarioUid': usuarioId,
+          'rolId': rol.id ?? '',
+          'rolNombre': rol.nombre,
+          'nivelRol': rol.nivel,
+          'esLider': rol.nivel <= 5,
+          if (fotoUrl != null && fotoUrl.isNotEmpty) 'fotoUrl': fotoUrl,
+        });
+      }
+    }
+
+    // 2. Si no existía ficha previa, crearla inmediatamente en el directorio de miembros
+    if (miembroId == null) {
+      final nuevoDoc = await _db
+          .collection('iglesias')
+          .doc(iglesiaId)
+          .collection('miembros')
+          .add({
+        'nombreCompleto': nombreCompleto,
+        'email': email.trim().toLowerCase(),
+        'telefono': '',
+        'cedula': '',
+        'direccion': '',
+        'fotoUrl': fotoUrl,
+        'estado': 'Activo',
+        'esLider': rol.nivel <= 5,
+        'rolLider': rol.nivel <= 5 ? rol.nombre : '',
+        'rolIglesia': rol.nombre,
+        'usuarioUid': usuarioId,
+        'rolId': rol.id ?? '',
+        'rolNombre': rol.nombre,
+        'nivelRol': rol.nivel,
+        'estadoIntegracion': rol.nivel <= 5 ? 'lider' : 'miembro_activo',
+        'redesIds': <String>[],
+        'redesNombres': <String>[],
+        'ministerios': <String>[],
+        'fechaIngreso': DateTime.now(),
+        'fechaRegistro': DateTime.now(),
+      });
+      miembroId = nuevoDoc.id;
+    }
+
+    // 3. Crear el documento de usuario vinculado en la iglesia
     await _db
         .collection('iglesias')
         .doc(iglesiaId)
@@ -238,6 +355,7 @@ Future<void> inicializarRoles(String iglesiaId) async {
       'nivelRol': rol.nivel,
       'iglesiaId': iglesiaId,
       'fechaIngreso': DateTime.now(),
+      'miembroId': miembroId,
     });
   }
 }
